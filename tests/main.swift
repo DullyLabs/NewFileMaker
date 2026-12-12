@@ -37,7 +37,7 @@ var hits = 0
 let listener = try NWListener(using: .tcp, on: .any)
 listener.newConnectionHandler = { c in hits += 1; c.cancel() }
 listener.start(queue: .main)
-while listener.port == nil { RunLoop.main.run(until: .now + 0.05) }
+while (listener.port?.rawValue ?? 0) == 0 { RunLoop.main.run(until: .now + 0.05) }
 let remote = "http://127.0.0.1:\(listener.port!.rawValue)"
 let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
 let email = """
