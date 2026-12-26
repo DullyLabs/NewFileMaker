@@ -15,7 +15,10 @@ enum Pane: Int, CaseIterable {
     @Published var canRename = AXIsProcessTrusted()
     @Published var login = SMAppService.mainApp.status
     @Published var files: [URL] = []
+    @Published var menuOn = FinderExtension.isOn
+    @Published var buttonOn = FinderExtension.hasButton
     @Published var error: String?
+    @Published var finderBusy = false
 
     init(delegate: AppDelegate) { self.delegate = delegate }
 
@@ -23,6 +26,30 @@ enum Pane: Int, CaseIterable {
         canRename = AXIsProcessTrusted()
         login = SMAppService.mainApp.status
         files = templates()
+        (menuOn, buttonOn) = (FinderExtension.isOn, FinderExtension.hasButton)
+    }
+
+    // Also swaps a button dragged in by hand for the extension's own.
+    func turnOnMenu() {
+        Task {
+            await FinderExtension.turnOn()
+            for _ in 1...5 {
+                refresh()
+                if menuOn { break }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            if menuOn && FinderExtension.hasDraggedButton { setButton(true) }
+        }
+    }
+
+    func setButton(_ on: Bool) {
+        (buttonOn, finderBusy) = (on, false)
+        Task {
+            finderBusy = !(await FinderExtension.setButton(on))
+            try? await Task.sleep(for: .seconds(1))
+            refresh()
+            delegate.showSettings()
+        }
     }
 
     func attempt(_ work: () throws -> Void) {
@@ -92,19 +119,49 @@ private extension View {
     }
 }
 
+private struct MenuOffRow: View {
+    let model: SettingsModel
+
+    var body: some View {
+        LabeledContent {
+            Button("Turn On", action: model.turnOnMenu).buttonStyle(.borderedProminent)
+        } label: {
+            Label("The Finder menu is off", systemImage: "exclamationmark.triangle.fill")
+        }
+    }
+}
+
 private struct GeneralPane: View {
     @ObservedObject var model: SettingsModel
     @AppStorage(Prefs.renameKey) private var renames = true
     @State private var recorder: Any?
 
     private var opensAtLogin: Binding<Bool> {
-        Binding { model.login == .enabled || model.login == .requiresApproval } set: { on in
+        Binding { model.login == .enabled } set: { on in
             model.attempt { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() }
         }
     }
 
+    private var hasButton: Binding<Bool> { Binding { model.buttonOn } set: { model.setButton($0) } }
+
+    private var renaming: Binding<Bool> {
+        Binding { renames && model.canRename } set: { on in
+            renames = on
+            if on && !model.canRename { askForAccessibility() }
+        }
+    }
+
     var body: some View {
-        KeyRows(ids: ["shortcut", "rename"] + (renames && !model.canRename ? ["allow"] : []) + ["login"], press: press) { focus in
+        KeyRows(ids: (model.menuOn ? ["button"] : ["menu"]) + ["shortcut", "rename", "login"], press: press) { focus in
+            Section("Finder") {
+                if !model.menuOn { MenuOffRow(model: model).row("menu", focus) }
+                Toggle(isOn: hasButton) {
+                    Text("Button in Finder toolbar")
+                    Text(model.finderBusy ? "Finder is busy, so nothing changed. Try again when it has finished." : "Changing this restarts Finder")
+                        .foregroundStyle(.secondary)
+                }
+                .disabled(!model.menuOn).row("button", focus)
+            }
             Section {
                 LabeledContent("Shortcut") {
                     Button(recorder == nil ? model.shortcut.label : "Press keys…") { record() }
@@ -114,10 +171,11 @@ private struct GeneralPane: View {
                 Text("Opens the menu in Finder. In Mail, saves the selected emails as PDFs.").foregroundStyle(.secondary)
             }
             Section {
-                Toggle("Name new files right away", isOn: $renames).row("rename", focus)
-                if renames && !model.canRename {
-                    LabeledContent("Needs permission in System Settings") { Button("Allow…", action: askForAccessibility) }.row("allow", focus)
+                Toggle(isOn: renaming) {
+                    Text("Name new files right away")
+                    if !model.canRename { Text("Turning this on asks for permission").foregroundStyle(.secondary) }
                 }
+                .row("rename", focus)
             }
             Section {
                 Toggle("Open at login", isOn: opensAtLogin).row("login", focus)
@@ -136,8 +194,9 @@ private struct GeneralPane: View {
     private func press(_ id: String) {
         switch id {
         case "shortcut": record()
-        case "rename": renames.toggle()
-        case "allow": askForAccessibility()
+        case "menu": model.turnOnMenu()
+        case "button": if model.menuOn { hasButton.wrappedValue.toggle() }
+        case "rename": renaming.wrappedValue.toggle()
         default: opensAtLogin.wrappedValue.toggle()
         }
     }
@@ -213,10 +272,14 @@ private struct TypesPane: View {
 }
 
 private struct ActionsPane: View {
+    @ObservedObject var model: SettingsModel
     @State private var on = Set(fileActions.filter(Prefs.isOn).map(\.id))
 
     var body: some View {
-        KeyRows(ids: fileActions.map(\.id), press: toggle) { focus in
+        KeyRows(ids: (model.menuOn ? [] : ["menu"]) + fileActions.map(\.id), press: toggle) { focus in
+            if !model.menuOn {
+                Section { MenuOffRow(model: model).row("menu", focus) }
+            }
             Section {
                 ForEach(fileActions) { action in
                     Toggle(isOn: Binding { on.contains(action.id) } set: { _ in toggle(action.id) }) {
@@ -232,16 +295,16 @@ private struct ActionsPane: View {
                     .row(action.id, focus)
                 }
             } footer: {
-                Text("Right-click files in Finder to use these. The ones with a shortcut are also in the menu when files are selected.").foregroundStyle(.secondary)
+                Text("These show when you right-click in Finder and choose New File Maker, and when you press \(model.shortcut.label).\n\nFinder hides the right-click menu in iCloud Drive and other cloud folders.").foregroundStyle(.secondary)
             }
         }
     }
 
     private func toggle(_ id: String) {
+        if id == "menu" { return model.turnOnMenu() }
         guard let action = fileActions.first(where: { $0.id == id }) else { return }
         on.formSymmetricDifference([id])
         Prefs.store.set(on.contains(id), forKey: Prefs.key(action))
-        syncServices()
     }
 }
 
@@ -281,7 +344,7 @@ private struct TemplatesPane: View {
     }
 
     private func remove(_ path: String) {
-        model.attempt { try FileManager.default.trashItem(at: URL(filePath: path), resultingItemURL: nil) }
+        model.attempt { try trashTemplate(URL(filePath: path)) }
     }
 }
 
@@ -293,6 +356,8 @@ private final class SettingsWindow: NSWindow {
     private let model: SettingsModel
     private let tabs = NSTabViewController()
 
+    func turnOnMenu() { model.turnOnMenu() }
+
     init(delegate: AppDelegate) {
         model = SettingsModel(delegate: delegate)
         tabs.tabStyle = .toolbar
@@ -300,10 +365,10 @@ private final class SettingsWindow: NSWindow {
             let view: AnyView = switch pane {
             case .general: AnyView(GeneralPane(model: model))
             case .types: AnyView(TypesPane())
-            case .actions: AnyView(ActionsPane())
+            case .actions: AnyView(ActionsPane(model: model))
             case .templates: AnyView(TemplatesPane(model: model))
             }
-            let host = NSHostingController(rootView: view.frame(width: 420, height: 440))  // one size, so the window doesn't jump
+            let host = NSHostingController(rootView: view.frame(width: 420, height: 480))  // one size, so the window doesn't jump
             host.title = pane.title
             let item = NSTabViewItem(viewController: host)
             item.image = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: nil)

@@ -1,4 +1,4 @@
-// Run: xcrun --sdk macosx swiftc Finder.swift Templates.swift WebPDF.swift EmailPDF.swift CustomFileTypes/*.swift FileTypes.swift Actions.swift Prefs.swift tests/main.swift -o $TMPDIR/nfm-tests && $TMPDIR/nfm-tests
+// Run: xcrun --sdk macosx swiftc Finder.swift Templates.swift WebPDF.swift EmailPDF.swift CustomFileTypes/*.swift FileTypes.swift Actions.swift Prefs.swift Command.swift FinderExtension.swift tests/main.swift -o $TMPDIR/nfm-tests && $TMPDIR/nfm-tests
 import AppKit
 import Network
 import PDFKit
@@ -115,11 +115,63 @@ func press(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Shortcut? {
 }
 check(press(49, []) == nil && press(49, .shift) == nil, "a key without ⌃, ⌥ or ⌘ can't be the shortcut")
 check(press(96, [])?.label == "F5" && press(49, [.control, .option])?.label == "⌃⌥Space", "function keys and named keys can")
-let mine = "com.dulangaj.NewFileMaker - Copy Name - copyName"
-let status = servicesStatus(["other": ["a": 1], mine: ["key_equivalent": "@c"]]) { $0.id == "copyPath" }
-check((status["other"] as? [String: Int]) == ["a": 1] && (status[mine] as? [String: Any])?["key_equivalent"] as? String == "@c", "other apps' services and a shortcut on ours are kept")
-check((status[mine] as? [String: Any])?["enabled_context_menu"] as? Bool == false, "an action switched off leaves the right-click menu")
-check(servicesStatus([mine: ["enabled_context_menu": true]], onlyNew: true) { _ in false }[mine] as? [String: Bool] == ["enabled_context_menu": true], "launching leaves switches set in System Settings alone")
 let package = out.appending(path: "Doc.rtfd")
 try fm.createDirectory(at: package, withIntermediateDirectories: true)
-check(folder(for: out).path == out.path && folder(for: script).path == out.path && folder(for: package).path == out.path, "New File Here uses a folder itself, or the folder a file or document is in")
+check(folder(for: out).path == out.path && folder(for: script).path == out.path && folder(for: package).path == out.path, "a new file uses a folder itself, or the folder a file or document is in")
+
+
+// Finder's menu.
+Prefs.store.removeObject(forKey: "typeOrder")
+func titles(_ clicked: [URL], _ shown: URL?) -> [String] { menuEntries(clicked: clicked, folder: shown, templates: src).map { $0?.title ?? "-" } }
+let types = Prefs.order.filter(Prefs.isOn).map(\.title), copies = ["invoice 9", "invoice 10", "Makefile", "Skeleton", "starter"]
+check(titles([], out) == types + ["-"] + copies, "a folder's background offers the types and templates")
+check(titles([note], out) == ["Copy Full Path", "Make Annotatable PDF", "-"] + types + ["-"] + copies, "Markdown files add the PDF")
+check(titles([script], out).first == "Copy Full Path" && !titles([script], out).contains("Make Annotatable PDF"), "other files don't")
+let mixed = menuEntries(clicked: [script, note], folder: out, templates: src).compactMap { $0 }
+check(mixed.first { $0.title == "Make Annotatable PDF" }?.request.items == [note] && mixed.first { $0.title == "Copy Full Path" }?.request.items.count == 2, "several files: each action gets the ones it takes")
+check(mixed.first { $0.title == "Text File" }?.request.items.map(\.path) == [out.path], "a new file goes beside the right-clicked one")
+Prefs.store.set(false, forKey: Prefs.key(fileActions[0]))
+check(!titles([note], out).contains("Copy Full Path"), "an action switched off leaves the menu")
+
+// What the app accepts from that menu.
+let token = "secret", folderItem = [URL(filePath: out.path)], noteItem = [URL(filePath: note.path)]
+func accepted(_ request: Request, _ sent: String = token) -> Request? { Request(request.url(token: sent), token: token, templates: src) }
+for request in [Request("new.txt", folderItem), Request("copyPath", noteItem + folderItem), Request("template", folderItem, template: "Makefile"), Request("settings")] {
+    check(accepted(request)?.command == request.command && accepted(request)?.items.map(\.path) == request.items.map(\.path) && accepted(request)?.template == request.template, "\(request.command) goes through")
+}
+check(accepted(Request("new.txt", folderItem), "guess") == nil, "a request without the app's token is refused")
+check(accepted(Request("delete", noteItem)) == nil && accepted(Request("new.exe", folderItem)) == nil, "unknown commands are refused")
+check(accepted(Request("new.txt", noteItem)) == nil && accepted(Request("copyPath")) == nil && accepted(Request("copyPath", [URL(filePath: "/nope")])) == nil, "a new file needs a folder, and actions need real files")
+check(accepted(Request("template", folderItem, template: "../out")) == nil, "only files in the templates folder are copied")
+
+// The toolbar button.
+let ours: [String: Any] = ["_CFURLAliasData": Data("x/NewFileMaker.app/y".utf8)], theirs: [String: Any] = ["_CFURLAliasData": Data("x/Other.app".utf8)]
+let before: [String: Any] = ["TB Item Identifiers": ["com.apple.finder.loc ", "com.apple.finder.loc ", "com.apple.finder.SRCH"], "TB Item Plists": ["0": ours, "1": theirs], "TB Display Mode": 2]
+let on = FinderExtension.toolbarConfiguration(before, button: true)
+check(on["TB Item Identifiers"] as? [String] == ["com.apple.finder.loc ", FinderExtension.id, "com.apple.finder.SRCH"], "the button goes before search, and our old dragged one goes")
+check((on["TB Item Plists"] as? [String: [String: Data]])?["0"] == theirs as? [String: Data] && on["TB Display Mode"] as? Int == 2, "other apps' buttons and settings are kept")
+check(FinderExtension.toolbarConfiguration(on, button: true)["TB Item Identifiers"] as? [String] == on["TB Item Identifiers"] as? [String], "turning it on twice adds one")
+check(FinderExtension.toolbarConfiguration(on, button: false)["TB Item Identifiers"] as? [String] == ["com.apple.finder.loc ", "com.apple.finder.SRCH"], "off removes it")
+
+check(!canBeTemplate(realHome) && !canBeTemplate(realHome.appending(path: "Desktop/")) && !canBeTemplate(URL(filePath: "/")) && canBeTemplate(note), "home, standard folders and disks can't be templates")
+check((try? addTemplates([realHome.appending(path: "Desktop")], to: src)) == nil && !menuEntries(clicked: [realHome.appending(path: "Downloads")], folder: nil, templates: src).contains { $0?.request.command == "addToTemplates" }, "nor added from any menu")
+let locked = out.appending(path: "Locked")
+try fm.createDirectory(at: locked, withIntermediateDirectories: true)
+let chmod = Process()
+(chmod.executableURL, chmod.arguments) = (URL(filePath: "/bin/chmod"), ["+a", "group:everyone deny delete", locked.path])
+try chmod.run(); chmod.waitUntilExit()
+let kept = try copyTemplate(locked, to: src)
+check((try? fm.removeItem(at: kept)) != nil, "a copy of a delete-protected folder can be removed")
+
+// Removing a symlinked template leaves the protection on what it points to.
+let link = src.appending(path: "Link")
+try fm.createSymbolicLink(at: link, withDestinationURL: locked)
+func protected(_ url: URL) -> Bool {
+    guard let acl = acl_get_file(url.path, ACL_TYPE_EXTENDED) else { return false }
+    acl_free(UnsafeMutableRawPointer(acl))
+    return true
+}
+allowDelete(link)
+check(protected(locked), "a symlinked template's target keeps its ACL")
+allowDelete(locked)
+check(!protected(locked), "the item itself loses it")
