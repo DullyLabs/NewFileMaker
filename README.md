@@ -1,27 +1,45 @@
 # New File Maker
 
-A Finder toolbar button for making new files. Click it, pick a file type, and you get an empty `Untitled` file in whatever folder you're looking at.
+Makes new files in Finder without touching the mouse. Press ⌃Space in Finder, press ⌘1, type a name, press Return.
 
 ![Menu](screenshot.png)
 
-The menu offers Text, Markdown, Rich Text, Shell Script, Python, Swift, JSON, HTML, CSV and Pages. The new file lands in the folder open in the front Finder window, and Finder selects it so you can rename it straight away. If `Untitled.txt` already exists you get `Untitled 2.txt`, and so on. Shell scripts start with a `#!/bin/zsh` line and are already executable. Pages files are blank documents.
+The new file lands in the folder open in the front Finder window, with its name ready to type over. If `Untitled.txt` already exists you get `Untitled 2.txt`, and so on. Shell scripts start with a `#!/bin/zsh` line and are already executable. Pages files are blank documents.
 
-To add your own files to the menu, choose **Open Templates Folder** and drop them in (`~/Library/Application Support/NewFileMaker/Templates`): picking one copies it, so `Invoice.numbers` gives `Invoice.numbers`, then `Invoice 2.numbers`.
+You can also open the menu from a button in the Finder toolbar.
 
-Select emails in Mail, click the button and choose **Save Mail Selection as PDF** to get one PDF per email, named after its subject, in that folder. The option shows only while Mail is open.
+## Shortcuts
 
-With Alfred, press ⌃Space: in Finder it opens the menu, in Mail it saves the selected emails as PDFs straight into the folder open in Finder.
+| Where | Press | What it does |
+|---|---|---|
+| Finder | ⌃Space | Opens the menu, or closes it |
+| Mail | ⌃Space | Saves each selected email as a PDF in the folder open in Finder |
+| Menu | ⌘1 to ⌘9, ⌘0 | Makes the first ten files in the menu. Arrow keys and Return reach the rest |
+| Menu | ⌘C, ⌘N, ⌘T | Copies the selected files' full paths or names, or adds them to your templates |
+| Menu | ⌘S | Saves the emails selected in Mail as PDFs, while Mail is open |
+| Menu | ⌘O, ⌘, | Opens the templates folder, or Settings |
+| Settings | ⌘1 to ⌘4 | Switches tabs |
+| Settings | ↑ ↓, Space, Esc | Moves between rows, changes one, closes the window |
 
-Right-click any files or folders in Finder and choose **Copy Full Path** to put their paths on the clipboard, one per line.
+## Settings
+
+- General: change ⌃Space to something else, stop naming files right away, or stop opening at login.
+- File Types: switch types on or off, and put them in the order you want ⌘1, ⌘2 and so on. CSS, JavaScript, TypeScript, SQL, XML and YAML start switched off.
+- Right-Click Menu: choose what appears when you right-click files in Finder, under Services: Copy Full Path, Copy Name, New File Here and Add to Templates.
+- Templates: add your own files, and the menu makes copies of them. `Invoice.numbers` gives `Invoice.numbers`, then `Invoice 2.numbers`. They are kept in `~/Library/Application Support/NewFileMaker/Templates`.
 
 ## Install
 
-You need the Xcode command line tools for `swiftc`. Build the app:
+You need Xcode. Build the app:
 
 ```sh
 ./build.sh
 ```
 
-Copy `NewFileMaker.app` to `/Applications`, then hold ⌘ and drag it into the Finder toolbar. It will now show up in every Finder window. Double-click `NewFileMaker.alfredworkflow` to add the ⌃Space hotkey to Alfred.
+Copy `NewFileMaker.app` to `/Applications` and open it. To add the toolbar button, hold ⌘ and drag the app into the Finder toolbar.
 
-The first time you use it, macOS asks whether New File Maker may control Finder. Say yes, since that's how it finds out which folder you're in. It asks the same about Mail the first time you save emails as PDFs.
+macOS asks for three things:
+
+- Control of Finder, to find out which folder you're in.
+- Control of Mail, the first time you save emails as PDFs.
+- Device Control and Data Access (called Accessibility before macOS 27), to press Return on a new file so you can type its name. Without it, the file is selected and you press Return yourself.

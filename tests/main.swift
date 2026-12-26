@@ -1,4 +1,4 @@
-// Run: swiftc Finder.swift Templates.swift EmailPDF.swift tests/main.swift -o $TMPDIR/t && $TMPDIR/t
+// Run: xcrun --sdk macosx swiftc Finder.swift Templates.swift EmailPDF.swift FileTypes.swift Actions.swift Prefs.swift tests/main.swift -o $TMPDIR/nfm-tests && $TMPDIR/nfm-tests
 import AppKit
 import Network
 import PDFKit
@@ -57,3 +57,27 @@ while saved == nil && saveError == nil { RunLoop.main.run(until: .now + 0.05) }
 RunLoop.main.run(until: .now + 1) // give a late meta refresh time to fire
 check(saveError == nil && PDFDocument(url: saved!)?.string?.contains("Hi") == true, "an email with remote content still saves as a PDF of the email")
 check(hits == 0, "saving an email as a PDF makes no network requests (\(hits) made)")
+
+let suite = UUID().uuidString
+Prefs.store = UserDefaults(suiteName: suite)!
+defer { Prefs.store.removePersistentDomain(forName: suite) }
+check(Prefs.order.filter(Prefs.isOn).map(\.ext) == ["txt", "md", "rtf", "sh", "py", "swift", "json", "html", "csv", "pages"], "the menu starts with the ten original types")
+Prefs.store.set(["md", "gone", "txt"], forKey: "typeOrder")
+check(Prefs.order.prefix(3).map(\.ext) == ["md", "txt", "rtf"] && Prefs.order.count == fileTypes.count, "a saved order skips removed types and appends new ones")
+check([0, 8, 9, 10].map(shortcutDigit) == ["1", "9", "0", ""], "⌘1 to ⌘9, then ⌘0, then none")
+let script = try makeFile(fileTypes.first { $0.ext == "sh" }!, in: out)
+check(try String(contentsOf: script, encoding: .utf8) == "#!/bin/zsh\n" && fm.isExecutableFile(atPath: script.path), "new shell scripts are executable")
+check(Prefs.shortcut.label == "⌃Space", "the shortcut starts as ⌃Space")
+func press(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Shortcut? {
+    Shortcut(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!)
+}
+check(press(49, []) == nil && press(49, .shift) == nil, "a key without ⌃, ⌥ or ⌘ can't be the shortcut")
+check(press(96, [])?.label == "F5" && press(49, [.control, .option])?.label == "⌃⌥Space", "function keys and named keys can")
+let mine = "com.dulangaj.NewFileMaker - Copy Name - copyName"
+let status = servicesStatus(["other": ["a": 1], mine: ["key_equivalent": "@c"]]) { $0.id == "copyPath" }
+check((status["other"] as? [String: Int]) == ["a": 1] && (status[mine] as? [String: Any])?["key_equivalent"] as? String == "@c", "other apps' services and a shortcut on ours are kept")
+check((status[mine] as? [String: Any])?["enabled_context_menu"] as? Bool == false, "an action switched off leaves the right-click menu")
+check(servicesStatus([mine: ["enabled_context_menu": true]], onlyNew: true) { _ in false }[mine] as? [String: Bool] == ["enabled_context_menu": true], "launching leaves switches set in System Settings alone")
+let package = out.appending(path: "Doc.rtfd")
+try fm.createDirectory(at: package, withIntermediateDirectories: true)
+check(folder(for: out).path == out.path && folder(for: script).path == out.path && folder(for: package).path == out.path, "New File Here uses a folder itself, or the folder a file or document is in")

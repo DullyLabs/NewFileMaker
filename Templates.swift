@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 // Files dropped here show up in the menu; picking one copies it into the Finder folder.
 let templatesFolder = URL.applicationSupportDirectory.appending(path: "NewFileMaker/Templates")
@@ -22,4 +22,14 @@ func copyTemplate(_ template: URL, to dir: URL) throws -> URL {
     try FileManager.default.copyItem(at: template.resolvingSymlinksInPath(), to: url)
     try? FileManager.default.setAttributes([.creationDate: Date(), .modificationDate: Date()], ofItemAtPath: url.path)
     return url
+}
+
+func addTemplates(_ items: [URL], to folder: URL = templatesFolder) throws {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for item in items { _ = try copyTemplate(item, to: folder) }
+}
+
+func openTemplatesFolder() {
+    try? FileManager.default.createDirectory(at: templatesFolder, withIntermediateDirectories: true)
+    NSWorkspace.shared.open(templatesFolder)
 }

@@ -1,28 +1,15 @@
 import AppKit
+import ServiceManagement
 import UniformTypeIdentifiers
 
-// File types offered in the menu: (label, extension, initial contents).
-// Extensions with a Templates/Untitled.<ext> copy that blank document instead.
-let types: [(String, String, String)] = [
-    ("Text File", "txt", ""),
-    ("Markdown File", "md", ""),
-    ("Rich Text", "rtf", "{\\rtf1}"),
-    ("Shell Script", "sh", "#!/bin/zsh\n"),
-    ("Python Script", "py", ""),
-    ("Swift File", "swift", ""),
-    ("JSON", "json", "{}\n"),
-    ("HTML", "html", "<!doctype html>\n"),
-    ("CSV", "csv", ""),
-    ("Pages Document", "pages", ""),
-]
-
 // Brings the app forward first: launched from Mail by Alfred, it isn't active.
-@discardableResult func show(_ alert: NSAlert) -> NSApplication.ModalResponse {
+@MainActor @discardableResult func show(_ alert: NSAlert) -> NSApplication.ModalResponse {
     NSApp.activate()
+    defer { delegate.alertClosed() }
     return alert.runModal()
 }
 
-func show(_ title: String, _ text: String = "") {
+@MainActor func show(_ title: String, _ text: String = "") {
     let alert = NSAlert()
     alert.messageText = title
     alert.informativeText = text
@@ -30,7 +17,7 @@ func show(_ title: String, _ text: String = "") {
 }
 
 // Explains that Automation access to an app is off and offers to open its Settings pane.
-func showDeniedAlert(_ what: String) {
+@MainActor func showDeniedAlert(_ what: String) {
     let alert = NSAlert()
     alert.messageText = "New File Maker can't see \(what)"
     alert.informativeText = "Allow it in Privacy & Security > Automation."
@@ -41,111 +28,242 @@ func showDeniedAlert(_ what: String) {
     }
 }
 
-// Makes a file in the Finder folder and selects it, or says why it couldn't.
-func makeFile(_ make: (URL) throws -> URL) {
-    guard let dir = finderDirectory() else { return showDeniedAlert("your Finder folder") }
-    do { NSWorkspace.shared.activateFileViewerSelecting([try make(dir)]) } catch { show(NSAlert(error: error)) }
-}
+enum Choice {
+    case type(FileType), template(URL), action(FileAction), openTemplates, mail, settings
 
-enum Choice { case builtIn(Int), template(URL), openTemplates, mail }
+    var makesFile: Bool { switch self { case .type, .template: true; default: false } }
+}
 
 final class Picker: NSObject {
     var choice: Choice?
     @objc func pick(_ item: NSMenuItem) { choice = item.representedObject as? Choice }
+    @objc func close() {}
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    let picker = Picker()
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+    private lazy var settings = SettingsWindowController(delegate: self)
+    private lazy var hotKey = HotKey { [weak self] in self?.shortcutPressed() }
+    private var menuOpen = false
+    private var savingMail = false
+    // The app in front before this one. The shortcut is only taken while that is Finder or Mail.
+    private var lastApp: NSRunningApplication?
+
+    private var inMail: Bool { lastApp?.bundleIdentifier == "com.apple.mail" }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.servicesProvider = self
+        NSApp.mainMenu = settings.mainMenu()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let atLogin = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        let byService = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool == false
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            MainActor.assumeIsolated { self?.activated(app) }
+        }
+        activated(NSWorkspace.shared.frontmostApplication)
+        syncServices(onlyNew: true)
+        // The shortcut only works while the app runs, so it opens at login unless switched off in Settings.
+        if !Prefs.store.bool(forKey: "launched") {
+            Prefs.store.set(true, forKey: "launched")
+            try? SMAppService.mainApp.register()
+        }
+        if !atLogin && !byService { opened() }
+    }
+
+    // The Finder toolbar button, or opening the app again.
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        opened()
+        return false
+    }
+
+    private func opened() { inMail ? saveMailSelection() : showMenu(at: NSEvent.mouseLocation) }
+
+    private func activated(_ app: NSRunningApplication?) {
+        guard let app, app != .current else { return }
+        lastApp = app
+        registerShortcut()
+    }
+
+    func registerShortcut() {
+        guard ["com.apple.finder", "com.apple.mail"].contains(lastApp?.bundleIdentifier) else { return hotKey.unregister() }
+        hotKey.register(Prefs.shortcut)
+    }
+
+    // Hands the keyboard back to the app that was in front.
+    func goBack() { lastApp?.activate() }
+    func alertClosed() { if settings.window?.isVisible != true { goBack() } }
+
+    func pauseShortcut() { hotKey.unregister() }
+
+    private func shortcutPressed() {
+        inMail ? saveMailSelection() : showMenu(at: nil)
+    }
+
+    // At a point, or over the front Finder window when opened from the keyboard.
+    private func showMenu(at point: NSPoint?, folder: URL? = nil) {
+        guard !menuOpen else { return }
+        let selection = folder == nil && lastApp?.bundleIdentifier == "com.apple.finder" ? finderSelection() : []
+        let picker = Picker(), menu = makeMenu(picker, hasSelection: !selection.isEmpty)
+        let settingsWasKey = settings.window?.isKeyWindow == true
+        NSApp.activate(ignoringOtherApps: true)
+        // An open menu holds the shortcut back until it closes, then would open again; a hidden item closes it instead.
+        pauseShortcut()
+        menuOpen = true
+        let typed = HeldKeys { key in
+            let item = key.modifierFlags.intersection([.command, .option, .control, .shift]) == .command ? menu.items.first { $0.keyEquivalent == key.charactersIgnoringModifiers }
+                : [36, 76].contains(key.keyCode) ? menu.highlightedItem : nil
+            return (item?.representedObject as? Choice)?.makesFile == true
+        }
+        menu.popUp(positioning: nil, at: point ?? menuOrigin(menu.size), in: nil)
+        menuOpen = false
+        registerShortcut()
+        if !settingsWasKey { goBack() }
+
+        if picker.choice?.makesFile == true { typed?.holding = true } else { typed?.release() }
+        switch picker.choice {
+        case .mail: saveMailSelection()
+        case .settings: settings.show()
+        case .openTemplates: openTemplatesFolder()
+        case .template(let template): create(in: folder, typed: typed) { try copyTemplate(template, to: $0) }
+        case .type(let type): create(in: folder, typed: typed) { try makeFile(type, in: $0) }
+        case .action(let action): run(action, on: selection)
+        case nil: break
+        }
+    }
+
+    private func makeMenu(_ picker: Picker, hasSelection: Bool) -> NSMenu {
+        let menu = NSMenu()
+        func add(_ title: String, _ icon: NSImage?, _ choice: Choice, key: String = "") {
+            let item = NSMenuItem(title: title, action: #selector(Picker.pick(_:)), keyEquivalent: key)
+            item.target = picker
+            item.representedObject = choice
+            item.image = icon
+            item.image?.size = NSSize(width: 18, height: 18)
+            if #available(macOS 27, *) { item.preferredImageVisibility = .visible }
+            menu.addItem(item)
+        }
+        func separate() { if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) } }
+
+        let types = Prefs.order.filter(Prefs.isOn)
+        for (i, type) in types.enumerated() { add(type.title, icon(type), .type(type), key: shortcutDigit(i)) }
+        separate()
+        for (i, url) in templates().enumerated() {
+            add(url.deletingPathExtension().lastPathComponent, NSWorkspace.shared.icon(forFile: url.path), .template(url), key: shortcutDigit(types.count + i))
+        }
+        separate()
+        if hasSelection {
+            for action in fileActions where Prefs.isOn(action) && !action.key.isEmpty {
+                add(action.title, NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil), .action(action), key: action.key)
+            }
+            separate()
+        }
+        // Offered only while Mail is open, so the menu never launches Mail.
+        if !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.mail").isEmpty {
+            add("Save Mail Selection as PDF", NSWorkspace.shared.icon(for: .pdf), .mail, key: "s")
+        }
+        add("Open Templates Folder", NSWorkspace.shared.icon(for: .folder), .openTemplates, key: "o")
+        add("Settings…", NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil), .settings, key: ",")
+        let shortcut = Prefs.shortcut, close = NSMenuItem(title: "Close", action: #selector(Picker.close), keyEquivalent: shortcut.menuKey)
+        close.target = picker
+        close.keyEquivalentModifierMask = shortcut.flags
+        close.isHidden = true
+        close.allowsKeyEquivalentWhenHidden = true
+        menu.addItem(close)
+        return menu
+    }
+
+    private func menuOrigin(_ size: NSSize) -> NSPoint {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? []
+        var area = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+        if let window = windows.first(where: { $0[kCGWindowOwnerPID] as? pid_t == lastApp?.processIdentifier && $0[kCGWindowLayer] as? Int == 0 }),
+           let bounds = window[kCGWindowBounds] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds) {
+            area = frame
+            area.origin.y = NSScreen.screens[0].frame.maxY - frame.maxY  // from top-left to bottom-left coordinates
+        }
+        return NSPoint(x: area.midX - size.width / 2, y: area.midY + size.height / 2)
+    }
+
+    // Makes a file in the folder (Finder's front one by default) and gets it ready to name, or says why it couldn't.
+    private func create(in folder: URL?, typed: HeldKeys?, _ make: (URL) throws -> URL) {
+        guard let dir = folder ?? finderDirectory() else {
+            typed?.release()
+            return showDeniedAlert("your Finder folder")
+        }
+        do {
+            let file = try make(dir)
+            Task {
+                await reveal(file, typed: typed)
+                // Ask once for the access that naming needs; after that it's in Settings.
+                if Prefs.renames, !AXIsProcessTrusted(), !Prefs.store.bool(forKey: "askedAccessibility") { askForAccessibility() }
+            }
+        } catch {
+            typed?.release()
+            show(NSAlert(error: error))
+        }
+    }
+
+    private func run(_ action: FileAction, on items: [URL]) {
+        switch action.message {
+        case "copyPath": copyText(items.map { $0.path(percentEncoded: false) }.map { $0.count > 1 && $0.hasSuffix("/") ? String($0.dropLast()) : $0 })
+        case "copyName": copyText(items.map(\.lastPathComponent))
+        case "newFileHere": if let item = items.first { showMenu(at: NSEvent.mouseLocation, folder: folder(for: item)) }
+        case "addToTemplates":
+            do {
+                try addTemplates(items)
+                settings.show(.templates)
+            } catch { show(NSAlert(error: error)) }
+        default: break
+        }
+    }
+
+    // Services: one method per FileAction.message.
+    private func serve(_ message: String, _ pboard: NSPasteboard) {
+        let items = pboard.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
+        guard let action = fileActions.first(where: { $0.message == message }), !items.isEmpty else { return }
+        // After replying, so Finder isn't left waiting on the menu.
+        DispatchQueue.main.async { self.run(action, on: items) }
+    }
+    @objc func copyPath(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) { serve("copyPath", pboard) }
+    @objc func copyName(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) { serve("copyName", pboard) }
+    @objc func newFileHere(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) { serve("newFileHere", pboard) }
+    @objc func addToTemplates(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) { serve("addToTemplates", pboard) }
 
     // Saves each email selected in Mail as a PDF in the Finder folder.
-    func saveMailSelection() {
+    private func saveMailSelection() {
+        guard !savingMail else { return }
         let sources: [String]
         switch mailSelection() {
-        case .emails(let found) where found.isEmpty: show("No emails are selected in Mail"); return NSApp.terminate(nil)
+        case .emails(let found) where found.isEmpty: return show("No emails are selected in Mail")
         case .emails(let found): sources = found
-        case .denied: showDeniedAlert("your Mail selection"); return NSApp.terminate(nil)
-        case .failed(let message): show("New File Maker can't read your Mail selection", message); return NSApp.terminate(nil)
+        case .denied: return showDeniedAlert("your Mail selection")
+        case .failed(let message): return show("New File Maker can't read your Mail selection", message)
         }
-        guard let dir = finderDirectory() else {
-            showDeniedAlert("your Finder folder")
-            return NSApp.terminate(nil)
-        }
-        Task { @MainActor in
+        guard let dir = finderDirectory() else { return showDeniedAlert("your Finder folder") }
+        savingMail = true
+        Task {
             let renderer = EmailPDF()
             var saved: [URL] = [], failed: [Error] = []
             for source in sources {
                 do { saved.append(try await renderer.save(source: Data(source.utf8), in: dir)) } catch { failed.append(error) }
             }
+            savingMail = false
             if !saved.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(saved) }
             if !failed.isEmpty { let (title, text) = pdfFailureAlert(failed); show(title, text) }
-            NSApp.terminate(nil)
         }
-    }
-
-    func applicationWillFinishLaunching(_ notification: Notification) {
-        NSApp.servicesProvider = self
-    }
-
-    // "Copy Full Path" service (NSServices in build.sh): puts the selected items' paths on the clipboard.
-    @objc func copyPath(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
-        let urls = pboard.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(urls.map(\.path).joined(separator: "\n"), forType: .string)
-        NSApp.terminate(nil)
-    }
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        // A launch to run the service isn't a default launch; skip the menu.
-        if notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool == false { return }
-        // Launched from Mail (by the Alfred hotkey): skip the menu and save the selected emails.
-        if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.mail" { return saveMailSelection() }
-        NSApp.activate(ignoringOtherApps: true)
-        // Offered only while Mail is open, so the menu never launches Mail.
-        let mailOpen = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.mail").isEmpty
-        let menu = NSMenu()
-        func add(_ title: String, _ icon: NSImage, _ choice: Choice) {
-            let item = NSMenuItem(title: title, action: #selector(Picker.pick(_:)), keyEquivalent: "")
-            item.target = picker
-            item.representedObject = choice
-            item.image = icon
-            item.image?.size = NSSize(width: 18, height: 18)
-            menu.addItem(item)
-        }
-        for (i, (title, ext, _)) in types.enumerated() { add(title, NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data), .builtIn(i)) }
-        menu.addItem(.separator())
-        let found = templates()
-        for url in found { add(url.deletingPathExtension().lastPathComponent, NSWorkspace.shared.icon(forFile: url.path), .template(url)) }
-        if !found.isEmpty { menu.addItem(.separator()) }
-        add("Open Templates Folder", NSWorkspace.shared.icon(for: .folder), .openTemplates)
-        if mailOpen {
-            menu.addItem(.separator())
-            add("Save Mail Selection as PDF", NSWorkspace.shared.icon(for: .pdf), .mail)
-        }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-
-        switch picker.choice {
-        case .mail: return saveMailSelection()
-        case .openTemplates:
-            try? FileManager.default.createDirectory(at: templatesFolder, withIntermediateDirectories: true)
-            NSWorkspace.shared.open(templatesFolder)
-        case .template(let template): makeFile { try copyTemplate(template, to: $0) }
-        case .builtIn(let i):
-            let (_, ext, body) = types[i]
-            makeFile { dir in
-                if let template = Bundle.main.url(forResource: "Untitled", withExtension: ext) { return try copyTemplate(template, to: dir) }
-                let url = uniqueURL(in: dir, ext: ext)
-                try Data(body.utf8).write(to: url, options: .withoutOverwriting)
-                if ext == "sh" { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path) }
-                return url
-            }
-        case nil: break
-        }
-        NSApp.terminate(nil)
     }
 }
 
+func icon(_ type: FileType) -> NSImage { NSWorkspace.shared.icon(for: UTType(filenameExtension: type.ext) ?? .data) }
+
+func askForAccessibility() {
+    Prefs.store.set(true, forKey: "askedAccessibility")
+    AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+}
+
 let app = NSApplication.shared
-let delegate = AppDelegate()
+let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
 app.setActivationPolicy(.accessory)
 app.run()
