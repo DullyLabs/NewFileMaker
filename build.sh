@@ -3,17 +3,17 @@ set -e
 cd "${0:A:h}"
 APP=NewFileMaker.app
 rm -rf $APP && mkdir -p $APP/Contents/{MacOS,Resources}
-xcrun --sdk macosx swiftc -O -target arm64-apple-macosx26.0 $(ls *.swift | grep -v make-icon) -o $APP/Contents/MacOS/NewFileMaker
+xcrun --sdk macosx swiftc -O -target arm64-apple-macosx26.0 $(ls *.swift CustomFileTypes/*.swift | grep -v make-icon) -o $APP/Contents/MacOS/NewFileMaker
 cp AppIcon.icns Templates/* $APP/Contents/Resources/
 # One right-click item per FileAction in Actions.swift.
-SERVICES=$(sed -nE 's/^ *FileAction\(title: "([^"]+)".* message: "([^"]+)".*/\1|\2/p' Actions.swift | while IFS='|' read -r title message; do
+SERVICES=$(sed -nE 's/^ *FileAction\(title: "([^"]+)".* message: "([^"]+)"(.* accepts: "([^"]+)")?.*/\1|\2|\4/p' Actions.swift | while IFS='|' read -r title message accepts; do
 cat <<PLIST
 <dict>
 <key>NSMenuItem</key><dict><key>default</key><string>$title</string></dict>
 <key>NSMessage</key><string>$message</string>
 <key>NSPortName</key><string>NewFileMaker</string>
 <key>NSRequiredContext</key><dict/>
-<key>NSSendFileTypes</key><array><string>public.item</string></array>
+<key>NSSendFileTypes</key><array><string>${accepts:-public.item}</string></array>
 </dict>
 PLIST
 done)

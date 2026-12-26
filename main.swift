@@ -105,7 +105,7 @@ final class Picker: NSObject {
     private func showMenu(at point: NSPoint?, folder: URL? = nil) {
         guard !menuOpen else { return }
         let selection = folder == nil && lastApp?.bundleIdentifier == "com.apple.finder" ? finderSelection() : []
-        let picker = Picker(), menu = makeMenu(picker, hasSelection: !selection.isEmpty)
+        let picker = Picker(), menu = makeMenu(picker, selection: selection)
         let settingsWasKey = settings.window?.isKeyWindow == true
         NSApp.activate(ignoringOtherApps: true)
         // An open menu holds the shortcut back until it closes, then would open again; a hidden item closes it instead.
@@ -133,7 +133,7 @@ final class Picker: NSObject {
         }
     }
 
-    private func makeMenu(_ picker: Picker, hasSelection: Bool) -> NSMenu {
+    private func makeMenu(_ picker: Picker, selection: [URL]) -> NSMenu {
         let menu = NSMenu()
         func add(_ title: String, _ icon: NSImage?, _ choice: Choice, key: String = "") {
             let item = NSMenuItem(title: title, action: #selector(Picker.pick(_:)), keyEquivalent: key)
@@ -153,12 +153,10 @@ final class Picker: NSObject {
             add(url.deletingPathExtension().lastPathComponent, NSWorkspace.shared.icon(forFile: url.path), .template(url), key: shortcutDigit(types.count + i))
         }
         separate()
-        if hasSelection {
-            for action in fileActions where Prefs.isOn(action) && !action.key.isEmpty {
-                add(action.title, NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil), .action(action), key: action.key)
-            }
-            separate()
+        for action in fileActions where Prefs.isOn(action) && !action.key.isEmpty && selection.contains(where: action.takes) {
+            add(action.title, NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil), .action(action), key: action.key)
         }
+        separate()
         // Offered only while Mail is open, so the menu never launches Mail.
         if !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.mail").isEmpty {
             add("Save Mail Selection as PDF", NSWorkspace.shared.icon(for: .pdf), .mail, key: "s")
@@ -214,6 +212,7 @@ final class Picker: NSObject {
                 try addTemplates(items)
                 settings.show(.templates)
             } catch { show(NSAlert(error: error)) }
+        case "annotatablePDF": saveAnnotatable(items.filter(action.takes))
         default: break
         }
     }
@@ -229,6 +228,24 @@ final class Picker: NSObject {
     @objc func copyName(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) { serve("copyName", pboard) }
     @objc func newFileHere(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) { serve("newFileHere", pboard) }
     @objc func addToTemplates(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) { serve("addToTemplates", pboard) }
+    @objc func annotatablePDF(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) { serve("annotatablePDF", pboard) }
+
+    private func saveAnnotatable(_ files: [URL]) {
+        Task {
+            let printer = WebPDF()
+            await savePDFs(of: files, "file") { try await AnnotatablePDF.save($0, with: printer) }
+        }
+    }
+
+    // Saves each source as a PDF, then selects them in Finder and says which failed.
+    private func savePDFs<Source>(of sources: [Source], _ kind: String, _ save: (Source) async throws -> URL) async {
+        var saved: [URL] = [], failed: [Error] = []
+        for source in sources {
+            do { saved.append(try await save(source)) } catch { failed.append(error) }
+        }
+        if !saved.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(saved) }
+        if !failed.isEmpty { let (title, text) = pdfFailureAlert(failed, of: kind); show(title, text) }
+    }
 
     // Saves each email selected in Mail as a PDF in the Finder folder.
     private func saveMailSelection() {
@@ -244,13 +261,8 @@ final class Picker: NSObject {
         savingMail = true
         Task {
             let renderer = EmailPDF()
-            var saved: [URL] = [], failed: [Error] = []
-            for source in sources {
-                do { saved.append(try await renderer.save(source: Data(source.utf8), in: dir)) } catch { failed.append(error) }
-            }
+            await savePDFs(of: sources, "email") { try await renderer.save(source: Data($0.utf8), in: dir) }
             savingMail = false
-            if !saved.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(saved) }
-            if !failed.isEmpty { let (title, text) = pdfFailureAlert(failed); show(title, text) }
         }
     }
 }

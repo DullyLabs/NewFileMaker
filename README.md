@@ -16,16 +16,21 @@ You can also open the menu from a button in the Finder toolbar.
 | Mail | ⌃Space | Saves each selected email as a PDF in the folder open in Finder |
 | Menu | ⌘1 to ⌘9, ⌘0 | Makes the first ten files in the menu. Arrow keys and Return reach the rest |
 | Menu | ⌘C, ⌘N, ⌘T | Copies the selected files' full paths or names, or adds them to your templates |
+| Menu | ⌘P | Makes an annotatable PDF of each selected Markdown file, next to it |
 | Menu | ⌘S | Saves the emails selected in Mail as PDFs, while Mail is open |
 | Menu | ⌘O, ⌘, | Opens the templates folder, or Settings |
 | Settings | ⌘1 to ⌘4 | Switches tabs |
 | Settings | ↑ ↓, Space, Esc | Moves between rows, changes one, closes the window |
 
+## Annotatable PDFs
+
+Select a Markdown file and press ⌃Space, then ⌘P, to get a PDF with a wide right margin and loose lines, for writing on with Apple Pencil. Pages are the size of an 11-inch iPad screen. Doing it again makes `Notes 2.pdf`, so handwriting is never overwritten. The code is in `CustomFileTypes/AnnotatablePDF.swift`.
+
 ## Settings
 
 - General: change ⌃Space to something else, stop naming files right away, or stop opening at login.
 - File Types: switch types on or off, and put them in the order you want ⌘1, ⌘2 and so on. CSS, JavaScript, TypeScript, SQL, XML and YAML start switched off.
-- Right-Click Menu: choose what appears when you right-click files in Finder, under Services: Copy Full Path, Copy Name, New File Here and Add to Templates.
+- Right-Click Menu: choose what appears when you right-click files in Finder, under Services: Copy Full Path, Copy Name, New File Here, Add to Templates and Make Annotatable PDF.
 - Templates: add your own files, and the menu makes copies of them. `Invoice.numbers` gives `Invoice.numbers`, then `Invoice 2.numbers`. They are kept in `~/Library/Application Support/NewFileMaker/Templates`.
 
 ## Install

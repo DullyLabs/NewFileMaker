@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 // What can be done to files selected in Finder: from its right-click menu (a service, see NSServices in build.sh)
 // and from New File Maker's own menu, so it works from the keyboard too.
@@ -6,7 +7,13 @@ struct FileAction: Identifiable {
     let title: String, summary: String, symbol: String, message: String
     var key = ""  // ⌘ shortcut in New File Maker's menu; empty leaves it out of there
     var onByDefault = false
+    var accepts = "public.item"  // the type of file it works on
     var id: String { message }
+
+    func takes(_ file: URL) -> Bool {
+        guard accepts != "public.item", let wanted = UTType(accepts) else { return true }
+        return UTType(filenameExtension: file.pathExtension)?.conforms(to: wanted) == true
+    }
 }
 
 let fileActions: [FileAction] = [
@@ -14,6 +21,7 @@ let fileActions: [FileAction] = [
     FileAction(title: "Copy Name", summary: "One name per line", symbol: "textformat", message: "copyName", key: "n"),
     FileAction(title: "New File Here", summary: "Opens the menu for that folder", symbol: "doc.badge.plus", message: "newFileHere"),
     FileAction(title: "Add to Templates", summary: "Copies it into your templates", symbol: "square.on.square", message: "addToTemplates", key: "t"),
+    FileAction(title: "Make Annotatable PDF", summary: "Markdown files, with room to write by hand", symbol: "applepencil.and.scribble", message: "annotatablePDF", key: "p", onByDefault: true, accepts: "net.daringfireball.markdown"),
 ]
 
 func copyText(_ lines: [String]) {

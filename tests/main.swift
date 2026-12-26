@@ -1,4 +1,4 @@
-// Run: xcrun --sdk macosx swiftc Finder.swift Templates.swift EmailPDF.swift FileTypes.swift Actions.swift Prefs.swift tests/main.swift -o $TMPDIR/nfm-tests && $TMPDIR/nfm-tests
+// Run: xcrun --sdk macosx swiftc Finder.swift Templates.swift WebPDF.swift EmailPDF.swift CustomFileTypes/*.swift FileTypes.swift Actions.swift Prefs.swift tests/main.swift -o $TMPDIR/nfm-tests && $TMPDIR/nfm-tests
 import AppKit
 import Network
 import PDFKit
@@ -57,6 +57,48 @@ while saved == nil && saveError == nil { RunLoop.main.run(until: .now + 0.05) }
 RunLoop.main.run(until: .now + 1) // give a late meta refresh time to fire
 check(saveError == nil && PDFDocument(url: saved!)?.string?.contains("Hi") == true, "an email with remote content still saves as a PDF of the email")
 check(hits == 0, "saving an email as a PDF makes no network requests (\(hits) made)")
+
+// Annotatable PDFs.
+let markdown = """
+---\ntitle: hidden\n---\n# Heading & co\n\n\(String(repeating: "Plenty of words to fill the column. ", count: 60))\n
+- [ ] open\n- [x] done\n\n| A | B |\n|:--|--:|\n| | 2 |\n\n---\n\n```\na < b\n```\n\n![alt](my%20pic.png)\n
+"""
+let note = out.appending(path: "Note.md")
+let html = try AnnotatablePDF.page(markdown, at: note)
+check(html.contains("<h1>Heading &amp; co</h1>") && !html.contains("hidden"), "headings are escaped and front matter is left out")
+check(html.contains("☐ open") && html.contains("☑ done"), "tasks get boxes")
+check(html.contains("<td></td><td style='text-align:right'>2</td>"), "an empty table cell keeps the next one in its column")
+check(html.contains("<hr><pre>a &lt; b"), "rules and code blocks")
+try Data(base64Encoded: png)!.write(to: out.appending(path: "my pic.png"))
+check(try AnnotatablePDF.page(markdown, at: note).contains("src=\"data:image/png;base64,"), "images beside the file go in the page")
+try Data(markdown.utf8).write(to: note)
+check(try AnnotatablePDF.page("---\n\nIntro\n\n---\n\nRest", at: note).contains("Intro"), "a document opening with a rule keeps its text")
+check(try AnnotatablePDF.page("- [ ]\n- [x] b", at: note).contains("☐</p>"), "a task with no text gets a box")
+let stuck = out.appending(path: "Stuck.md"), long = String(repeating: "abcdefghij", count: 12)
+try Data("Text ![x](http://10.255.255.1/x.png)\n\n| A | B |\n|--|--|\n| one | https://x.y/\(long) |\n".utf8).write(to: stuck)
+var stuckPDFs: [URL] = []
+for _ in 1...2 {
+    Task { @MainActor in
+        do { stuckPDFs.append(try await AnnotatablePDF.save(stuck, with: WebPDF())) } catch { saveError = error }
+    }
+}
+var notes: [URL] = []
+Task { @MainActor in
+    do { let printer = WebPDF(); for _ in 1...2 { notes.append(try await AnnotatablePDF.save(note, with: printer)) } } catch { saveError = error }
+}
+while notes.count < 2 && saveError == nil { RunLoop.main.run(until: .now + 0.05) }
+check(notes.map(\.lastPathComponent) == ["Note.pdf", "Note 2.pdf"], "a second PDF never replaces the first, which may have handwriting on it")
+let pdf = PDFDocument(url: notes[0])!
+check(pdf.pageCount > 1 && pdf.page(at: 0)!.bounds(for: .mediaBox).size == CGSize(width: 455, height: 652), "pages are the size of an iPad screen")
+let ink = pdf.page(at: 0)!.selection(for: pdf.page(at: 0)!.bounds(for: .mediaBox))!.bounds(for: pdf.page(at: 0)!)
+check(ink.minX >= 34 && ink.maxX > 250 && ink.maxX <= 317, "the right margin is left clear (\(ink))")
+let limit = Date.now + 25
+while stuckPDFs.count < 2 && saveError == nil && .now < limit { RunLoop.main.run(until: .now + 0.05) }
+check(Set(stuckPDFs.map(\.lastPathComponent)) == ["Stuck.pdf", "Stuck 2.pdf"], "PDFs made at once get their own names, even when an image never loads")
+let wide = PDFDocument(url: stuckPDFs[0])!.page(at: 0)!, wideInk = wide.selection(for: wide.bounds(for: .mediaBox))!.bounds(for: wide)
+check(wideInk.maxX <= 317, "a long link in a table stays out of the margin (\(wideInk))")
+let annotate = fileActions.first { $0.message == "annotatablePDF" }!
+check(annotate.takes(note) && !annotate.takes(out.appending(path: "a.txt")) && fileActions[0].takes(out), "only Markdown files can be made annotatable")
 
 let suite = UUID().uuidString
 Prefs.store = UserDefaults(suiteName: suite)!

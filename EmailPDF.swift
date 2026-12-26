@@ -1,5 +1,4 @@
-import AppKit
-import WebKit
+import Foundation
 
 /// One MIME entity. Text is held as Latin-1 so every byte survives until it is decoded.
 struct MIMEPart {
@@ -96,23 +95,9 @@ func escapeHTML(_ s: String) -> String {
     s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
 }
 
-/// Renders raw emails (RFC 822 source) to paginated PDFs with an offscreen web view.
-@MainActor final class EmailPDF: NSObject, WKNavigationDelegate {
-    private let web: WKWebView
-    private let window: NSWindow
-    private var loaded: CheckedContinuation<Void, Never>?
-    private var printed: CheckedContinuation<Bool, Never>?
-    private var blocksRemote = false
-
-    override init() {
-        let config = WKWebViewConfiguration()
-        config.defaultWebpagePreferences.allowsContentJavaScript = false
-        web = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 1000), configuration: config)
-        window = NSWindow(contentRect: web.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        super.init()
-        window.contentView = web
-        web.navigationDelegate = self
-    }
+/// Renders raw emails (RFC 822 source) to PDFs.
+@MainActor final class EmailPDF {
+    private let printer = WebPDF()
 
     /// Saves the email as "<subject>.pdf" in `dir` and returns where it went.
     func save(source: Data, in dir: URL) async throws -> URL {
@@ -131,53 +116,12 @@ func escapeHTML(_ s: String) -> String {
         }.joined()
         let page = "<meta charset='utf-8'><div style='font:13px -apple-system;padding-bottom:8px;margin-bottom:12px;border-bottom:1px solid #ccc'>\(header)</div>\(html)"
 
-        if !blocksRemote {
-            // Senders can't see the email was opened: block every scheme:// load (images, CSS, fonts, frames, refreshes).
-            // The page (about:blank) and inline cid: images (data: URLs) don't match, so they still render.
-            let rules = #"[{"trigger":{"url-filter":"^[a-z0-9+.-]+://"},"action":{"type":"block"}}]"#
-            if let list = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "BlockRemote", encodedContentRuleList: rules) {
-                web.configuration.userContentController.add(list)
-            }
-            blocksRemote = true
-        }
-        await withCheckedContinuation { loaded = $0; web.loadHTMLString(page, baseURL: nil) }
+        try await printer.blockRemote()  // so senders can't see the email was opened
 
         var subject = decodeHeader(message.headers["subject"] ?? "").components(separatedBy: CharacterSet(charactersIn: "/:\n")).joined(separator: "-")
         subject = cappedFileName(subject)
         let out = uniqueURL(in: dir, name: subject.trimmingCharacters(in: .whitespaces).isEmpty ? "Email" : subject, ext: "pdf")
-        let info = NSPrintInfo()
-        info.jobDisposition = .save
-        info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = out
-        info.horizontalPagination = .fit
-        info.isVerticallyCentered = false
-        let op = web.printOperation(with: info)
-        op.showsPrintPanel = false
-        op.showsProgressPanel = false
-        op.view?.frame = web.bounds
-        let ok = await withCheckedContinuation {
-            printed = $0
-            op.runModal(for: window, delegate: self, didRun: #selector(didPrint(_:success:context:)), contextInfo: nil)
-        }
-        guard ok, FileManager.default.fileExists(atPath: out.path) else { throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: out.path]) }
+        try await printer.save(html: page, to: out)
         return out
     }
-
-    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        MainActor.assumeIsolated { loaded?.resume(); loaded = nil }
-    }
-
-    nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        MainActor.assumeIsolated { loaded?.resume(); loaded = nil }
-    }
-
-    @objc func didPrint(_ op: NSPrintOperation, success: Bool, context: UnsafeMutableRawPointer?) {
-        printed?.resume(returning: success)
-        printed = nil
-    }
-}
-
-/// The alert shown when some emails couldn't be saved; each error names its PDF.
-func pdfFailureAlert(_ errors: [Error]) -> (title: String, text: String) {
-    let title = errors.count == 1 ? "1 email couldn't be saved as a PDF" : "\(errors.count) emails couldn't be saved as PDFs"
-    return (title, errors.map(\.localizedDescription).joined(separator: "\n"))
 }
