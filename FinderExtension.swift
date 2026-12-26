@@ -8,16 +8,23 @@ enum FinderExtension {
 
     static var isOn: Bool { FIFinderSyncController.isExtensionEnabled }
 
+    private static func pluginkit(_ arguments: String...) {
+        let process = Process()
+        (process.executableURL, process.arguments) = (URL(filePath: "/usr/bin/pluginkit"), arguments)
+        guard (try? process.run()) != nil else { return }
+        process.waitUntilExit()
+    }
+
     static func turnOn() async {
         let appex = Bundle.main.builtInPlugInsURL!.appending(path: "NewFileMakerMenu.appex").path
-        for arguments in [["-a", appex], ["-e", "use", "-i", id]] {
-            let process = Process()
-            (process.executableURL, process.arguments) = (URL(filePath: "/usr/bin/pluginkit"), arguments)
-            try? process.run()
-            process.waitUntilExit()
+        pluginkit("-a", appex)
+        // Right after the first -a, pluginkit can take some seconds to accept this.
+        for _ in 1...20 {
+            pluginkit("-e", "use", "-i", id)
+            if isOn { return }
+            try? await Task.sleep(for: .milliseconds(500))
         }
-        try? await Task.sleep(for: .seconds(1))
-        if !isOn { FIFinderSyncController.showExtensionManagementInterface() }
+        FIFinderSyncController.showExtensionManagementInterface()
     }
 
     private static var toolbar: [String: Any] {
@@ -25,7 +32,7 @@ enum FinderExtension {
         return CFPreferencesCopyAppValue(toolbarKey, finder) as? [String: Any] ?? [:]
     }
 
-    static var hasButton: Bool { isOn && (toolbar[items] as? [String])?.contains(id) == true }
+    static var hasButton: Bool { (toolbar[items] as? [String])?.contains(id) == true }
 
     // The button dragged in by hand, from before the extension had its own.
     static var hasDraggedButton: Bool { (toolbar[plists] as? [String: Any])?.values.contains(where: isOurApp) == true }

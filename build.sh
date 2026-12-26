@@ -15,7 +15,8 @@ cat > $APP/Contents/Info.plist <<PLIST
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSUIElement</key><true/>
-<key>NSAppleEventsUsageDescription</key><string>Reads the folder open in Finder and the emails selected in Mail.</string>
+<key>NSAppleEventsUsageDescription</key><string>Only to see the folder you have open, or what you have selected.</string>
+$(for place in DesktopFolder DocumentsFolder DownloadsFolder RemovableVolumes NetworkVolumes; do echo "<key>NS${place}UsageDescription</key><string>To make your new file there.</string>"; done)
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.dulangaj.NewFileMaker</string><key>CFBundleURLSchemes</key><array><string>newfilemaker</string></array></dict></array>
 </dict></plist>
 PLIST

@@ -19,9 +19,12 @@ func allowDelete(_ item: URL) {
     acl_free(UnsafeMutableRawPointer(none))
 }
 
-func trashTemplate(_ template: URL) throws {
+// Where it went, to bring it back from.
+func trashTemplate(_ template: URL) throws -> URL {
     allowDelete(template)
-    try FileManager.default.trashItem(at: template, resultingItemURL: nil)
+    var trashed: NSURL?
+    try FileManager.default.trashItem(at: template, resultingItemURL: &trashed)
+    return trashed! as URL
 }
 
 // The folder's visible items (files, folders and packages alike), in Finder's name order.

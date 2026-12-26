@@ -8,7 +8,16 @@ import FinderSync
     override init() {
         super.init()
         Prefs.store = UserDefaults(suiteName: "com.dulangaj.NewFileMaker")!
-        FIFinderSyncController.default().directoryURLs = [URL(filePath: "/")]
+        watch()
+        for change in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: change, object: nil, queue: .main) { [weak self] _ in self?.watch() }
+        }
+    }
+
+    // "/" doesn't reach into other disks, so each one is named.
+    private func watch() {
+        let disks = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: .skipHiddenVolumes) ?? []
+        FIFinderSyncController.default().directoryURLs = Set(disks + [URL(filePath: "/")])
     }
 
     override var toolbarItemName: String { "New File Maker" }
@@ -19,34 +28,37 @@ import FinderSync
         let finder = FIFinderSyncController.default()
         let selected = kind == .contextualMenuForContainer ? [] : finder.selectedItemURLs() ?? []
         let clicked = kind == .contextualMenuForSidebar ? finder.targetedURL().map { [$0] } ?? [] : selected
-        var entries = menuEntries(clicked: clicked, folder: finder.targetedURL())
+        let shown = finder.targetedURL().flatMap { $0.path.isEmpty ? nil : $0 }
+        var entries = menuEntries(clicked: clicked, folder: shown)
+        // Recents, searches and cloud folders give no folder here; the app can ask Finder for it.
+        if kind == .toolbarItemMenu && clicked.isEmpty && shown == nil {
+            entries = [Entry(title: "New File…", icon: symbol("doc.badge.plus"), request: Request("menu"))]
+        }
         requests = []
         let menu = NSMenu()
+        menu.autoenablesItems = false
         if kind == .toolbarItemMenu {
             if !entries.isEmpty { entries.append(nil) }
-            entries.append(Entry(title: "Settings…", icon: nil, request: Request("settings")))
+            entries.append(Entry(title: "Settings…", icon: symbol("gearshape"), request: Request("settings")))
         }
         for entry in entries {
             guard let entry else { menu.addItem(.separator()); continue }
             let item = NSMenuItem(title: entry.title, action: #selector(pick(_:)), keyEquivalent: "")
-            item.tag = requests.count
             item.image = entry.icon
-            item.image?.size = NSSize(width: 16, height: 16)
-            requests.append(entry.request)
+            if let request = entry.request {
+                item.tag = requests.count
+                requests.append(request)
+            } else {
+                (item.action, item.isEnabled) = (nil, false)
+            }
             menu.addItem(item)
         }
         if kind == .toolbarItemMenu || entries.isEmpty { return menu }
         let parent = NSMenu(), item = NSMenuItem(title: "New File Maker", action: nil, keyEquivalent: "")
-        item.image = appIcon()
+        item.image = fileIcon(app)
         item.submenu = menu
         parent.addItem(item)
         return parent
-    }
-
-    private func appIcon() -> NSImage {
-        let image = NSWorkspace.shared.icon(forFile: app.path)
-        image.size = NSSize(width: 16, height: 16)
-        return image
     }
 
     @objc func pick(_ item: NSMenuItem) {

@@ -11,14 +11,13 @@ Test only in a Tart clone, never this Mac's Finder. The first real install is at
 ## Rounds
 
 1. **Finder menu and toolbar.** The Services became one submenu from a Finder Sync extension, with a toolbar button switched in Settings and `./build.sh install`. See `before/` and `round-1/`.
+2. **The three menus.** One order, a line saying where the file goes, named templates on top, an icon per type, and a right-click section that no longer goes missing. See `round-2/`.
+3. **Settings and first launch.** General lists what to switch on and why, disks get the menus, and permissions are asked with a reason. See `round-3/`.
 
 ## Not yet tried
 
-- The first new file isn't named, because the permission prompt hides behind Finder and gives no reason.
-- The menu gets cut off on small screens.
-- The menu doesn't say which folder the file goes into.
-- First launch is bare: a menu in the corner, then prompts.
-- External drives have no right-click section.
+- The toolbar menu scrolls when its window is low on a small screen; Finder places it.
+- In the Finder menus, a grey icon stays dark on a highlighted row: Finder drops the template flag.
 - Letters typed right after picking a file type can be lost; 0.6 s later is fine.
 
 ## Unproven until the real Mac

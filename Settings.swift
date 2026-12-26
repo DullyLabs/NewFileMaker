@@ -15,38 +15,53 @@ enum Pane: Int, CaseIterable {
     @Published var canRename = AXIsProcessTrusted()
     @Published var login = SMAppService.mainApp.status
     @Published var files: [URL] = []
-    @Published var menuOn = FinderExtension.isOn
-    @Published var buttonOn = FinderExtension.hasButton
+    @Published var menuOn = false
+    @Published var buttonOn = false
     @Published var error: String?
     @Published var finderBusy = false
+    // Finder not running says nothing about access, so it isn't asked for then.
+    @Published var finderAllowed = [noErr, OSStatus(procNotFound)].contains(finderAccess())
+    @Published var trashed: [(from: URL, to: URL)] = []
+    @Published var turningOn = false
+    private var restarting = false
 
     init(delegate: AppDelegate) { self.delegate = delegate }
 
+    // Run every second while the window shows, so only changes are published.
     func refresh() {
-        canRename = AXIsProcessTrusted()
-        login = SMAppService.mainApp.status
-        files = templates()
-        (menuOn, buttonOn) = (FinderExtension.isOn, FinderExtension.hasButton)
+        func set<Value: Equatable>(_ key: ReferenceWritableKeyPath<SettingsModel, Value>, _ new: Value) {
+            if self[keyPath: key] != new { self[keyPath: key] = new }
+        }
+        set(\.canRename, AXIsProcessTrusted())
+        set(\.login, SMAppService.mainApp.status)
+        set(\.files, templates())
+        set(\.menuOn, FinderExtension.isOn)
+        if !restarting {
+            set(\.buttonOn, menuOn && FinderExtension.hasButton)
+            let access = finderAccess()
+            if access != OSStatus(procNotFound) { set(\.finderAllowed, access == noErr) }
+        }
     }
 
     // Also swaps a button dragged in by hand for the extension's own.
     func turnOnMenu() {
+        guard !turningOn else { return }
+        turningOn = true
         Task {
             await FinderExtension.turnOn()
-            for _ in 1...5 {
-                refresh()
-                if menuOn { break }
-                try? await Task.sleep(for: .seconds(1))
-            }
+            turningOn = false
+            refresh()
             if menuOn && FinderExtension.hasDraggedButton { setButton(true) }
         }
     }
 
     func setButton(_ on: Bool) {
-        (buttonOn, finderBusy) = (on, false)
+        guard !restarting else { return }
+        (buttonOn, finderBusy, restarting) = (on, false, true)
         Task {
             finderBusy = !(await FinderExtension.setButton(on))
             try? await Task.sleep(for: .seconds(1))
+            restarting = false
             refresh()
             delegate.showSettings()
         }
@@ -73,6 +88,7 @@ private struct KeyRows<Content: View>: View {
     var move: ((String, Int) -> Void)?
     @ViewBuilder let content: (FocusState<String?>.Binding) -> Content
     @FocusState private var focus: String?
+    @State private var last: String?
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -104,7 +120,13 @@ private struct KeyRows<Content: View>: View {
                     return .handled
                 }
         }
-        .onAppear { focus = ids.first }
+        .onAppear { (focus, last) = (ids.first, ids.first) }
+        .onChange(of: focus) { _, new in if let new { last = new } }
+        // A deleted row takes the focus with it; the row now in its place gets it.
+        .onChange(of: ids) { old, new in
+            guard let last, !new.contains(last), let at = old.firstIndex(of: last), !new.isEmpty else { return }
+            focus = new[min(at, new.count - 1)]
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification).receive(on: RunLoop.main)) { _ in
             if focus == nil { focus = ids.first }
         }
@@ -119,15 +141,33 @@ private extension View {
     }
 }
 
-private struct MenuOffRow: View {
-    let model: SettingsModel
+// Something to switch on, and why. It stays put once on, so nothing moves under the pointer.
+private struct SetupRow: View {
+    let title: String, why: String, done: Bool, button: String
+    var busy = false
+    let action: () -> Void
 
     var body: some View {
         LabeledContent {
-            Button("Turn On", action: model.turnOnMenu).buttonStyle(.borderedProminent)
+            if done {
+                Label("On", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            } else if busy {
+                ProgressView().controlSize(.small)
+            } else {
+                Button(button, action: action).buttonStyle(.borderedProminent)
+            }
         } label: {
-            Label("The Finder menu is off", systemImage: "exclamationmark.triangle.fill")
+            Text(title)
+            Text(why).foregroundStyle(.secondary)
         }
+    }
+}
+
+private struct MenuRow: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        SetupRow(title: "Right-click menu", why: "New File Maker, in Finder", done: model.menuOn, button: "Turn On", busy: model.turningOn, action: model.turnOnMenu)
     }
 }
 
@@ -144,47 +184,61 @@ private struct GeneralPane: View {
 
     private var hasButton: Binding<Bool> { Binding { model.buttonOn } set: { model.setButton($0) } }
 
-    private var renaming: Binding<Bool> {
-        Binding { renames && model.canRename } set: { on in
-            renames = on
-            if on && !model.canRename { askForAccessibility() }
-        }
+    private func allowRenaming() {
+        renames = true
+        askForAccessibility()
     }
 
     var body: some View {
-        KeyRows(ids: (model.menuOn ? ["button"] : ["menu"]) + ["shortcut", "rename", "login"], press: press) { focus in
-            Section("Finder") {
-                if !model.menuOn { MenuOffRow(model: model).row("menu", focus) }
+        KeyRows(ids: ["menu", "button", "finder", "rename", "shortcut", "login", "quit"], press: press) { focus in
+            Section {
+                MenuRow(model: model).row("menu", focus)
                 Toggle(isOn: hasButton) {
                     Text("Button in Finder toolbar")
-                    Text(model.finderBusy ? "Finder is busy, so nothing changed. Try again when it has finished." : "Changing this restarts Finder")
+                    Text(model.finderBusy ? "Finder is busy, so nothing changed. Try again when it has finished." : "Same menu. Restarts Finder")
                         .foregroundStyle(.secondary)
                 }
                 .disabled(!model.menuOn).row("button", focus)
-            }
-            Section {
-                LabeledContent("Shortcut") {
-                    Button(recorder == nil ? model.shortcut.label : "Press keys…") { record() }
-                }
-                .row("shortcut", focus)
-            } footer: {
-                Text("Opens the menu in Finder. In Mail, saves the selected emails as PDFs.").foregroundStyle(.secondary)
-            }
-            Section {
-                Toggle(isOn: renaming) {
-                    Text("Name new files right away")
-                    if !model.canRename { Text("Turning this on asks for permission").foregroundStyle(.secondary) }
+                SetupRow(title: "See your Finder folder", why: "So new files land where you are", done: model.finderAllowed, button: "Allow…", action: allowFinder)
+                    .row("finder", focus)
+                Group {
+                    if model.canRename {
+                        Toggle(isOn: $renames) {
+                            Text("Name new files right away")
+                            Text("Presses Return for you").foregroundStyle(.secondary)
+                        }
+                    } else {
+                        SetupRow(title: "Name new files right away", why: "Lets it press Return for you", done: false, button: "Allow…", action: allowRenaming)
+                    }
                 }
                 .row("rename", focus)
+            } header: {
+                Text("Press \(model.shortcut.label) in Finder, or right-click, to make a new file.")
+                    .font(.headline).foregroundStyle(.primary)
             }
             Section {
-                Toggle("Open at login", isOn: opensAtLogin).row("login", focus)
+                LabeledContent {
+                    Button(recorder == nil ? model.shortcut.label : "Press keys…") { record() }
+                } label: {
+                    Text("Shortcut")
+                    Text("In Mail, saves emails as PDFs").foregroundStyle(.secondary)
+                }
+                .row("shortcut", focus)
+                Toggle(isOn: opensAtLogin) {
+                    Text("Open at login")
+                    Text("So the shortcut always works").foregroundStyle(.secondary)
+                }
+                .row("login", focus)
                 if model.login == .requiresApproval {
                     Button("Allow in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
                 }
                 if let error = model.error { Text(error).foregroundStyle(.red) }
             } footer: {
-                Text("In this window, ⌘1 to ⌘4 switch tabs, ↑ and ↓ move, and Space changes a setting.").foregroundStyle(.secondary)
+                HStack {
+                    Text("⌘1–⌘4 tabs, ↑↓ move, Space changes").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Quit  ⌘Q") { NSApp.terminate(nil) }.row("quit", focus)
+                }
             }
         }
         .onDisappear(perform: stop)
@@ -194,10 +248,12 @@ private struct GeneralPane: View {
     private func press(_ id: String) {
         switch id {
         case "shortcut": record()
-        case "menu": model.turnOnMenu()
+        case "menu": if !model.menuOn { model.turnOnMenu() }
         case "button": if model.menuOn { hasButton.wrappedValue.toggle() }
-        case "rename": renaming.wrappedValue.toggle()
-        default: opensAtLogin.wrappedValue.toggle()
+        case "finder": if !model.finderAllowed { allowFinder() }
+        case "rename": if model.canRename { renames.toggle() } else { allowRenaming() }
+        case "login": model.login == .requiresApproval ? SMAppService.openSystemSettingsLoginItems() : (opensAtLogin.wrappedValue.toggle())
+        default: NSApp.terminate(nil)
         }
     }
 
@@ -231,7 +287,7 @@ private struct TypesPane: View {
                 ForEach(order) { type in
                     Toggle(isOn: Binding { on.contains(type.id) } set: { _ in toggle(type.id) }) {
                         HStack {
-                            Image(nsImage: icon(type)).resizable().frame(width: 20, height: 20)
+                            Image(nsImage: icon(type) ?? NSImage()).resizable().scaledToFit().frame(width: 20, height: 20)
                             Text(type.title)
                             Spacer()
                             Text(shortcut(type)).foregroundStyle(.secondary).monospacedDigit()
@@ -276,10 +332,8 @@ private struct ActionsPane: View {
     @State private var on = Set(fileActions.filter(Prefs.isOn).map(\.id))
 
     var body: some View {
-        KeyRows(ids: (model.menuOn ? [] : ["menu"]) + fileActions.map(\.id), press: toggle) { focus in
-            if !model.menuOn {
-                Section { MenuOffRow(model: model).row("menu", focus) }
-            }
+        KeyRows(ids: ["menu"] + fileActions.map(\.id), press: toggle) { focus in
+            Section { MenuRow(model: model).row("menu", focus) }
             Section {
                 ForEach(fileActions) { action in
                     Toggle(isOn: Binding { on.contains(action.id) } set: { _ in toggle(action.id) }) {
@@ -301,7 +355,7 @@ private struct ActionsPane: View {
     }
 
     private func toggle(_ id: String) {
-        if id == "menu" { return model.turnOnMenu() }
+        if id == "menu" { return model.menuOn ? () : model.turnOnMenu() }
         guard let action = fileActions.first(where: { $0.id == id }) else { return }
         on.formSymmetricDifference([id])
         Prefs.store.set(on.contains(id), forKey: Prefs.key(action))
@@ -312,25 +366,33 @@ private struct TemplatesPane: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        KeyRows(ids: model.files.map(\.path), press: { NSWorkspace.shared.open(URL(filePath: $0)) }, delete: remove) { focus in
-            Section {
-                ForEach(model.files, id: \.path) { file in
-                    HStack {
-                        Image(nsImage: NSWorkspace.shared.icon(forFile: file.path)).resizable().frame(width: 20, height: 20)
-                        Text(file.lastPathComponent)
-                        Spacer()
-                        Button("Move to Trash", systemImage: "minus.circle") { remove(file.path) }.labelStyle(.iconOnly).buttonStyle(.borderless)
+        VStack(spacing: 0) {
+            KeyRows(ids: model.files.map(\.path), press: { NSWorkspace.shared.open(URL(filePath: $0)) }, delete: remove) { focus in
+                Section {
+                    ForEach(model.files, id: \.path) { file in
+                        HStack {
+                            Image(nsImage: NSWorkspace.shared.icon(forFile: file.path)).resizable().frame(width: 20, height: 20)
+                            Text(file.lastPathComponent)
+                            Spacer()
+                            Button("Move to Trash", systemImage: "trash") { remove(file.path) }.labelStyle(.iconOnly).buttonStyle(.borderless).help("Move to Trash")
+                        }
+                        .row(file.path, focus)
                     }
-                    .row(file.path, focus)
+                    if model.files.isEmpty { Text("Add a file and the menu can make copies of it.").foregroundStyle(.secondary) }
+                    if let error = model.error { Text(error).foregroundStyle(.red) }
+                } footer: {
+                    HStack {
+                        Button("Open Folder  ⌘O", action: openTemplatesFolder).keyboardShortcut("o")
+                        Spacer()
+                        Button("Add Files…  ⌘N", action: add).keyboardShortcut("n")
+                    }
                 }
-                if model.files.isEmpty { Text("Add a file and the menu can make copies of it.").foregroundStyle(.secondary) }
-                if let error = model.error { Text(error).foregroundStyle(.red) }
-            } footer: {
-                HStack {
-                    Button("Open Folder  ⌘O", action: openTemplatesFolder).keyboardShortcut("o")
-                    Spacer()
-                    Button("Add Files…  ⌘N", action: add).keyboardShortcut("n")
+            }
+            if let last = model.trashed.last {  // below the list, so a long one can't hide it
+                LabeledContent("“\(short(last.from.lastPathComponent))” is in the Trash") {
+                    Button("Undo  ⌘Z", action: undo).keyboardShortcut("z")
                 }
+                .padding(.horizontal, 24).padding(.bottom, 16)
             }
         }
     }
@@ -344,7 +406,18 @@ private struct TemplatesPane: View {
     }
 
     private func remove(_ path: String) {
-        model.attempt { try trashTemplate(URL(filePath: path)) }
+        model.attempt {
+            let file = URL(filePath: path)
+            model.trashed.append((file, try trashTemplate(file)))
+        }
+    }
+
+    private func undo() {
+        model.attempt {
+            guard let last = model.trashed.popLast() else { return }
+            let name = last.from.deletingPathExtension().lastPathComponent  // numbered if the name was taken since
+            try FileManager.default.moveItem(at: last.to, to: uniqueURL(in: last.from.deletingLastPathComponent(), name: name, ext: last.from.pathExtension))
+        }
     }
 }
 
@@ -381,6 +454,12 @@ private final class SettingsWindow: NSWindow {
         super.init(window: window)
         NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.model.refresh() }
+        }
+        // Follows what is changed in Finder and System Settings while the window is open.
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if self?.window?.isVisible == true { self?.model.refresh() }
+            }
         }
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
             MainActor.assumeIsolated { delegate.goBack() }

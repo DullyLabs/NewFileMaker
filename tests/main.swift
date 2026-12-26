@@ -123,20 +123,27 @@ check(folder(for: out).path == out.path && folder(for: script).path == out.path 
 // Finder's menu.
 Prefs.store.removeObject(forKey: "typeOrder")
 func titles(_ clicked: [URL], _ shown: URL?) -> [String] { menuEntries(clicked: clicked, folder: shown, templates: src).map { $0?.title ?? "-" } }
-let types = Prefs.order.filter(Prefs.isOn).map(\.title), copies = ["invoice 9", "invoice 10", "Makefile", "Skeleton", "starter"]
-check(titles([], out) == types + ["-"] + copies, "a folder's background offers the types and templates")
-check(titles([note], out) == ["Copy Full Path", "Make Annotatable PDF", "-"] + types + ["-"] + copies, "Markdown files add the PDF")
+let types = Prefs.order.filter(Prefs.isOn).map(\.title), copies = ["invoice 9.txt", "invoice 10.txt", "Makefile", "Skeleton", "starter.sh"]
+let made = ["New in “out”"] + copies + ["-"] + types
+check(titles([], out) == made, "a folder's background says where, then lists templates, then types")
+check(titles([note], out) == ["Copy Full Path", "Make Annotatable PDF", "-"] + made, "Markdown files add the PDF")
 check(titles([script], out).first == "Copy Full Path" && !titles([script], out).contains("Make Annotatable PDF"), "other files don't")
 let mixed = menuEntries(clicked: [script, note], folder: out, templates: src).compactMap { $0 }
-check(mixed.first { $0.title == "Make Annotatable PDF" }?.request.items == [note] && mixed.first { $0.title == "Copy Full Path" }?.request.items.count == 2, "several files: each action gets the ones it takes")
-check(mixed.first { $0.title == "Text File" }?.request.items.map(\.path) == [out.path], "a new file goes beside the right-clicked one")
+check(mixed.first { $0.title == "Make Annotatable PDF" }?.request?.items == [note] && mixed.first { $0.title == "Copy Full Path" }?.request?.items.count == 2, "several files: each action gets the ones it takes")
+check(mixed.first { $0.title == "Text File" }?.request?.items.map(\.path) == [out.path], "a new file goes beside the right-clicked one")
 Prefs.store.set(false, forKey: Prefs.key(fileActions[0]))
 check(!titles([note], out).contains("Copy Full Path"), "an action switched off leaves the menu")
+
+let listed = menuEntries(clicked: [], folder: out, templates: src).compactMap { $0 }
+check(listed.first { $0.title == "Text File" }?.key == "1" && listed.first { $0.title == "Text File" }?.modifiers == .command, "⌘1 is the first type, whatever the templates")
+check(listed.first { $0.title == "invoice 9.txt" }?.modifiers == [.command, .option] && listed[0].request == nil, "templates take ⌥⌘, and the heading does nothing")
+check(short(String(repeating: "a", count: 36)).count == 36 && short(String(repeating: "a", count: 50) + ".rtf").count == 36 && short(String(repeating: "a", count: 50) + ".rtf").hasSuffix(".rtf"), "long names are cut in the middle")
+check(fileTypes.allSatisfy { icon($0) != nil } && Set(fileTypes.map { "\($0.symbol) \($0.tint)" }).count == fileTypes.count, "every type has its own icon")
 
 // What the app accepts from that menu.
 let token = "secret", folderItem = [URL(filePath: out.path)], noteItem = [URL(filePath: note.path)]
 func accepted(_ request: Request, _ sent: String = token) -> Request? { Request(request.url(token: sent), token: token, templates: src) }
-for request in [Request("new.txt", folderItem), Request("copyPath", noteItem + folderItem), Request("template", folderItem, template: "Makefile"), Request("settings")] {
+for request in [Request("new.txt", folderItem), Request("copyPath", noteItem + folderItem), Request("template", folderItem, template: "Makefile"), Request("settings"), Request("menu")] {
     check(accepted(request)?.command == request.command && accepted(request)?.items.map(\.path) == request.items.map(\.path) && accepted(request)?.template == request.template, "\(request.command) goes through")
 }
 check(accepted(Request("new.txt", folderItem), "guess") == nil, "a request without the app's token is refused")
@@ -154,7 +161,7 @@ check(FinderExtension.toolbarConfiguration(on, button: true)["TB Item Identifier
 check(FinderExtension.toolbarConfiguration(on, button: false)["TB Item Identifiers"] as? [String] == ["com.apple.finder.loc ", "com.apple.finder.SRCH"], "off removes it")
 
 check(!canBeTemplate(realHome) && !canBeTemplate(realHome.appending(path: "Desktop/")) && !canBeTemplate(URL(filePath: "/")) && canBeTemplate(note), "home, standard folders and disks can't be templates")
-check((try? addTemplates([realHome.appending(path: "Desktop")], to: src)) == nil && !menuEntries(clicked: [realHome.appending(path: "Downloads")], folder: nil, templates: src).contains { $0?.request.command == "addToTemplates" }, "nor added from any menu")
+check((try? addTemplates([realHome.appending(path: "Desktop")], to: src)) == nil && !menuEntries(clicked: [realHome.appending(path: "Downloads")], folder: nil, templates: src).contains { $0?.request?.command == "addToTemplates" }, "nor added from any menu")
 let locked = out.appending(path: "Locked")
 try fm.createDirectory(at: locked, withIntermediateDirectories: true)
 let chmod = Process()
