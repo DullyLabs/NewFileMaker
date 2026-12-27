@@ -35,7 +35,6 @@ All six rounds are done, and N was reached. Installed on the real Mac (macOS 27.
 
 ## Not specifically checked
 
-- iCloud Drive and other cloud folders.
 - Why New File Here was saved as off.
 - The signing check with a locked keychain.
 - Uninstall while Finder is busy copying, and a right-clicked folder in list or column view.

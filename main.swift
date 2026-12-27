@@ -49,6 +49,19 @@ final class Picker: NSObject {
 
     private var inMail: Bool { lastApp?.bundleIdentifier == "com.apple.mail" }
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.servicesProvider = self
+        NSUpdateDynamicServices()
+    }
+
+    // The right-click item for cloud folders, where Finder hides extensions' menus.
+    @objc func openMenu(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        let items = (pboard.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []).map { $0.standardizedFileURL }
+        guard !items.isEmpty else { return }
+        // After replying, so Finder isn't left waiting on the menu.
+        DispatchQueue.main.async { self.showMenu(clicked: items) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let atLogin = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
         let byRequest = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool == false
@@ -131,10 +144,10 @@ final class Picker: NSObject {
         inMail ? saveMailSelection() : showMenu()
     }
 
-    // Over the front Finder window.
-    private func showMenu(after previous: HeldKeys? = nil) {
+    // Over the front Finder window, or at the pointer for right-clicked items.
+    private func showMenu(after previous: HeldKeys? = nil, clicked: [URL]? = nil) {
         guard !menuOpen else { previous?.release(); return }
-        let selection = lastApp?.bundleIdentifier == "com.apple.finder" ? finderSelection() : []
+        let selection = clicked ?? (lastApp?.bundleIdentifier == "com.apple.finder" ? finderSelection() : [])
         // As from right-click: inside a selected folder, else beside the selected file, else the front window's.
         // nil with Finder access off: the menu still opens, for everything that needs no folder.
         let dir = selection.first.map(folder(for:)) ?? finderDirectory()
@@ -156,7 +169,7 @@ final class Picker: NSObject {
         if let previous {
             RunLoop.current.add(Timer(timeInterval: 0.1, repeats: false) { _ in MainActor.assumeIsolated { previous.typeAhead() } }, forMode: .common)
         }
-        menu.popUp(positioning: nil, at: menuOrigin(menu.size), in: nil)
+        menu.popUp(positioning: nil, at: clicked == nil ? menuOrigin(menu.size) : NSEvent.mouseLocation, in: nil)
         menuOpen = false
         registerShortcut()
         if !settingsWasKey { goBack() }

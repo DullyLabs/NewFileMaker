@@ -383,7 +383,7 @@ private struct ActionsPane: View {
                     .row(action.id, focus)
                 }
             } footer: {
-                Text("Press \(model.shortcut.label) in iCloud Drive and other cloud folders, where Finder hides this menu.").foregroundStyle(.secondary)
+                Text("Finder hides this menu in iCloud Drive and other cloud folders. There, right-click a file and choose New File Maker… at the bottom, or press \(model.shortcut.label).").foregroundStyle(.secondary)
             }
         }
     }

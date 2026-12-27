@@ -8,7 +8,7 @@ Every menu says where the file will go, under New in “Folder”: the folder op
 
 The right-click menu works on a file, a folder, several files, and the empty space of a window or the Desktop. On a folder, new files go inside it; on a file, beside it. The Finder toolbar button shows the same list for what is selected, plus Settings. Recents and searches have no folder: there, right-click a file, or use ⌃Space, which offers the Desktop. Where the button can't tell the folder, as in Recents, it shows New File…, which opens the ⌃Space menu.
 
-External drives work like any folder; Finder shows the app's icon beside them in its sidebar. Finder hides the right-click menu in iCloud Drive and other cloud folders. There, press ⌃Space.
+External drives work like any folder; Finder shows the app's icon beside them in its sidebar. Finder hides the right-click menu in iCloud Drive and other cloud folders. There, right-click a file or folder and choose New File Maker… near the bottom, or press ⌃Space. Other folders show that item too, under the usual menu.
 
 ## Shortcuts
 
