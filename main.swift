@@ -16,11 +16,11 @@ import ServiceManagement
     show(alert)
 }
 
-// Explains that Automation access to an app is off and offers to open its Settings pane.
-@MainActor func showDeniedAlert(_ what: String) {
+// Explains that Automation access to Finder or Mail is off, and where the switch hides.
+@MainActor func showDeniedAlert(_ app: String) {
     let alert = NSAlert()
-    alert.messageText = "New File Maker can't see \(what)"
-    alert.informativeText = "Allow it in Privacy & Security > Automation."
+    alert.messageText = "New File Maker can't see your \(app == "Mail" ? "Mail selection" : "Finder folder")"
+    alert.informativeText = "In the window that opens, click the arrow beside NewFileMaker, then switch on \(app)."
     alert.addButton(withTitle: "Open Settings")
     alert.addButton(withTitle: "Cancel")
     if show(alert) == .alertFirstButtonReturn {
@@ -35,7 +35,12 @@ final class Picker: NSObject {
 }
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
-    private lazy var settings = SettingsWindowController(delegate: self)
+    // Built on first use, so starting in the background stays quick.
+    private var builtSettings: SettingsWindowController?
+    private var settings: SettingsWindowController {
+        builtSettings = builtSettings ?? SettingsWindowController(delegate: self)
+        return builtSettings!
+    }
     private lazy var hotKey = HotKey { [weak self] in self?.shortcutPressed() }
     private var menuOpen = false
     private var savingMail = false
@@ -43,10 +48,6 @@ final class Picker: NSObject {
     private var lastApp: NSRunningApplication?
 
     private var inMail: Bool { lastApp?.bundleIdentifier == "com.apple.mail" }
-
-    func applicationWillFinishLaunching(_ notification: Notification) {
-        NSApp.mainMenu = settings.mainMenu()
-    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let atLogin = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
@@ -56,6 +57,7 @@ final class Picker: NSObject {
             MainActor.assumeIsolated { self?.activated(app) }
         }
         activated(NSWorkspace.shared.frontmostApplication)
+        HeldKeys.pressedAgain = { [weak self] held in self?.showMenu(after: held) }
         if Prefs.store.string(forKey: Request.tokenKey) == nil { Prefs.store.set(UUID().uuidString, forKey: Request.tokenKey) }
         // The shortcut only works while the app runs, so it opens at login unless switched off in Settings.
         let firstLaunch = !Prefs.store.bool(forKey: "launched")
@@ -63,10 +65,7 @@ final class Picker: NSObject {
             Prefs.store.set(true, forKey: "launched")
             try? SMAppService.mainApp.register()
         }
-        if FinderExtension.hasDraggedButton {
-            settings.show(.general)
-            settings.turnOnMenu()
-        } else if firstLaunch {
+        if firstLaunch {
             settings.show(.general)
         } else if !atLogin && !byRequest {
             opened()
@@ -122,7 +121,7 @@ final class Picker: NSObject {
 
     // Hands the keyboard back to the app that was in front.
     func goBack() { lastApp?.activate() }
-    func alertClosed() { if settings.window?.isVisible != true { goBack() } }
+    func alertClosed() { if builtSettings?.window?.isVisible != true { goBack() } }
 
     func showSettings() { settings.show() }
 
@@ -133,23 +132,29 @@ final class Picker: NSObject {
     }
 
     // Over the front Finder window.
-    private func showMenu() {
-        guard !menuOpen else { return }
+    private func showMenu(after previous: HeldKeys? = nil) {
+        guard !menuOpen else { previous?.release(); return }
         let selection = lastApp?.bundleIdentifier == "com.apple.finder" ? finderSelection() : []
         // As from right-click: inside a selected folder, else beside the selected file, else the front window's.
         // nil with Finder access off: the menu still opens, for everything that needs no folder.
         let dir = selection.first.map(folder(for:)) ?? finderDirectory()
         let picker = Picker(), menu = makeMenu(picker, selection: selection, in: dir)
-        let settingsWasKey = settings.window?.isKeyWindow == true
+        let settingsWasKey = builtSettings?.window?.isKeyWindow == true
         NSApp.activate(ignoringOtherApps: true)
         // An open menu holds the shortcut back until it closes, then would open again; a hidden item closes it instead.
         pauseShortcut()
         menuOpen = true
-        let typed = HeldKeys { key in
+        let picks: (NSEvent) -> Bool = { key in
             let held = key.modifierFlags.intersection([.command, .option, .control, .shift])
             let item = [36, 76].contains(key.keyCode) ? menu.highlightedItem
                 : menu.items.first { $0.keyEquivalentModifierMask == held && $0.keyEquivalent == key.charactersIgnoringModifiers }
             return (item?.representedObject as? Request)?.makesFile == true
+        }
+        previous?.restart(from: picks)
+        let typed = previous ?? HeldKeys(from: picks)
+        // Keys typed ahead of this menu go to it once it is open.
+        if let previous {
+            RunLoop.current.add(Timer(timeInterval: 0.1, repeats: false) { _ in MainActor.assumeIsolated { previous.typeAhead() } }, forMode: .common)
         }
         menu.popUp(positioning: nil, at: menuOrigin(menu.size), in: nil)
         menuOpen = false
@@ -163,7 +168,7 @@ final class Picker: NSObject {
     private func makeMenu(_ picker: Picker, selection: [URL], in dir: URL?) -> NSMenu {
         var entries = menuEntries(clicked: selection, folder: dir)
         if dir == nil {
-            entries = [Entry(title: "Can't see your Finder folder", icon: nil, request: nil),
+            entries = [Entry(title: "Finder access is off", icon: nil, request: nil),
                        Entry(title: "Allow Finder Access…", icon: symbol("lock.open"), request: Request("allowFinder"))]
         }
         if !entries.isEmpty { entries.append(nil) }
@@ -229,7 +234,7 @@ final class Picker: NSObject {
         Prefs.store.set(true, forKey: "explainedNaming")
         let alert = NSAlert()
         alert.messageText = "Press Return to name your file"
-        alert.informativeText = "To start typing the name straight away instead, let New File Maker press Return for you."
+        alert.informativeText = "Then type a name and press Return again. New File Maker can press the first Return for you."
         alert.addButton(withTitle: "Allow…")
         alert.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
         guard show(alert) == .alertFirstButtonReturn else { return }
@@ -275,10 +280,10 @@ final class Picker: NSObject {
         switch mailSelection() {
         case .emails(let found) where found.isEmpty: return show("No emails are selected in Mail")
         case .emails(let found): sources = found
-        case .denied: return showDeniedAlert("your Mail selection")
+        case .denied: return showDeniedAlert("Mail")
         case .failed(let message): return show("New File Maker can't read your Mail selection", message)
         }
-        guard let dir = finderDirectory() else { return showDeniedAlert("your Finder folder") }
+        guard let dir = finderDirectory() else { return showDeniedAlert("Finder") }
         savingMail = true
         Task {
             let renderer = EmailPDF()
@@ -299,28 +304,25 @@ func openPrivacySettings(_ pane: String) {
     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)")!)
 }
 
-// Whether Finder may be asked for its folder; with `ask`, macOS prompts if that's undecided, and waits for the answer.
-func finderAccess(ask: Bool = false) -> OSStatus {
-    let finder = NSAppleEventDescriptor(bundleIdentifier: "com.apple.finder")
-    return AEDeterminePermissionToAutomateTarget(finder.aeDesc, typeWildCard, typeWildCard, ask)
-}
-
-// The prompt, or the Settings pane if the answer was already no.
+// The prompt, or the way to the switch if the answer was already no.
 func allowFinder() {
     DispatchQueue.global().async {
-        if finderAccess() == errAEEventNotPermitted {
-            DispatchQueue.main.async { openPrivacySettings("Automation") }
-        } else {
-            _ = finderAccess(ask: true)
-            // The prompt leaves Finder in front.
-            DispatchQueue.main.async { MainActor.assumeIsolated { delegate.showSettings() } }
-        }
+        let denied = finderAccess() == errAEEventNotPermitted
+        if !denied { _ = finderAccess(ask: true) }
+        // The prompt leaves Finder in front.
+        DispatchQueue.main.async { MainActor.assumeIsolated { denied ? showDeniedAlert("Finder") : delegate.showSettings() } }
     }
 }
 
-// For build.sh: a new version of the extension only loads in a new Finder.
+// For build.sh: a new version of the extension only loads in a new Finder. A button dragged in by hand,
+// from an older version, is swapped for the new one in the same restart.
 if CommandLine.arguments.contains("--restart-finder") {
-    Task { @MainActor in exit(await FinderExtension.restartFinder() ? 0 : 1) }
+    Task { @MainActor in
+        let dragged = FinderExtension.hasDraggedButton
+        if dragged { await FinderExtension.turnOn() }
+        let done = dragged ? await FinderExtension.setButton(true) : await FinderExtension.restartFinder()
+        exit(done ? 0 : 1)
+    }
     RunLoop.main.run()
 }
 

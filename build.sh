@@ -2,6 +2,11 @@
 set -e
 cd "${0:A:h}"
 APP=NewFileMaker.app
+ID=5D2G58P6ZB
+if ! security find-identity -v -p codesigning | grep -q $ID; then
+  echo "Can't see the signing certificate $ID, so nothing was built: without it, the app would lose its permissions. Unlock the login keychain, then run this again." >&2
+  exit 1
+fi
 rm -rf $APP && mkdir -p $APP/Contents/{MacOS,Resources}
 xcrun --sdk macosx swiftc -O -target arm64-apple-macosx26.0 $(ls *.swift CustomFileTypes/*.swift | grep -v make-icon) -o $APP/Contents/MacOS/NewFileMaker
 cp AppIcon.icns Templates/* $APP/Contents/Resources/
@@ -15,8 +20,8 @@ cat > $APP/Contents/Info.plist <<PLIST
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSUIElement</key><true/>
-<key>NSAppleEventsUsageDescription</key><string>Only to see the folder you have open, or what you have selected.</string>
-$(for place in DesktopFolder DocumentsFolder DownloadsFolder RemovableVolumes NetworkVolumes; do echo "<key>NS${place}UsageDescription</key><string>To make your new file there.</string>"; done)
+<key>NSAppleEventsUsageDescription</key><string>New File Maker finds the open folder, shows new files there, and reads emails you save as PDFs.</string>
+$(for place in DesktopFolder DocumentsFolder DownloadsFolder RemovableVolumes NetworkVolumes; do echo "<key>NS${place}UsageDescription</key><string>New File Maker needs this to make your new file there.</string>"; done)
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.dulangaj.NewFileMaker</string><key>CFBundleURLSchemes</key><array><string>newfilemaker</string></array></dict></array>
 </dict></plist>
 PLIST
@@ -44,7 +49,6 @@ cat > $APPEX/Contents/Info.plist <<PLIST
 </dict>
 </dict></plist>
 PLIST
-ID=5D2G58P6ZB; security find-identity -v -p codesigning | grep -q $ID || ID=-
 codesign -s $ID --options runtime --entitlements Extension/FinderMenu.entitlements -i com.dulangaj.NewFileMaker.Menu --force $APPEX
 codesign -s $ID --options runtime --entitlements NewFileMaker.entitlements -i com.dulangaj.NewFileMaker --force $APP
 echo "Built $PWD/$APP"

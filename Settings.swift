@@ -18,9 +18,11 @@ enum Pane: Int, CaseIterable {
     @Published var menuOn = false
     @Published var buttonOn = false
     @Published var error: String?
+    @Published var templateError: String?
     @Published var finderBusy = false
     // Finder not running says nothing about access, so it isn't asked for then.
-    @Published var finderAllowed = [noErr, OSStatus(procNotFound)].contains(finderAccess())
+    @Published var finder = finderAccess()
+    var finderAllowed: Bool { [noErr, OSStatus(procNotFound)].contains(finder) }
     @Published var trashed: [(from: URL, to: URL)] = []
     @Published var turningOn = false
     private var restarting = false
@@ -39,7 +41,7 @@ enum Pane: Int, CaseIterable {
         if !restarting {
             set(\.buttonOn, menuOn && FinderExtension.hasButton)
             let access = finderAccess()
-            if access != OSStatus(procNotFound) { set(\.finderAllowed, access == noErr) }
+            if access != OSStatus(procNotFound) { set(\.finder, access) }
         }
     }
 
@@ -51,7 +53,11 @@ enum Pane: Int, CaseIterable {
             await FinderExtension.turnOn()
             turningOn = false
             refresh()
-            if menuOn && FinderExtension.hasDraggedButton { setButton(true) }
+            // Finder won't add the button again by itself after an uninstall.
+            if menuOn && (FinderExtension.hasDraggedButton || Prefs.store.bool(forKey: "restoreButton")) {
+                Prefs.store.removeObject(forKey: "restoreButton")
+                setButton(true)
+            }
         }
     }
 
@@ -67,8 +73,34 @@ enum Pane: Int, CaseIterable {
         }
     }
 
-    func attempt(_ work: () throws -> Void) {
-        do { try work(); error = nil } catch { self.error = error.localizedDescription }
+    // Leaves nothing in Finder or at login. Templates and settings stay for a reinstall.
+    func uninstall() {
+        guard !restarting else { return }
+        let alert = NSAlert()
+        alert.messageText = "Uninstall New File Maker?"
+        alert.informativeText = "This moves the app to the Trash and restarts Finder. Your templates and settings stay."
+        alert.addButton(withTitle: "Uninstall").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        guard show(alert) == .alertFirstButtonReturn else { return }
+        (finderBusy, restarting) = (false, true)
+        Task {
+            let hadButton = FinderExtension.hasButton
+            guard await FinderExtension.setButton(false, meanwhile: FinderExtension.turnOff) else {
+                restarting = false
+                show("Finder is busy", "Try again when it has finished.")
+                return
+            }
+            try? await SMAppService.mainApp.unregister()
+            Prefs.store.removeObject(forKey: "launched")  // so a reinstall opens at login again
+            Prefs.store.set(hadButton, forKey: "restoreButton")
+            do { try FileManager.default.trashItem(at: Bundle.main.bundleURL, resultingItemURL: nil) } catch { show(NSAlert(error: error)) }
+            NSApp.terminate(nil)
+        }
+    }
+
+    // Each tab shows only its own error.
+    func attempt(_ error: ReferenceWritableKeyPath<SettingsModel, String?>, _ work: () throws -> Void) {
+        do { try work(); self[keyPath: error] = nil } catch let failure { self[keyPath: error] = failure.localizedDescription }
         refresh()
     }
 
@@ -150,7 +182,7 @@ private struct SetupRow: View {
     var body: some View {
         LabeledContent {
             if done {
-                Label("On", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Label { Text("On") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
             } else if busy {
                 ProgressView().controlSize(.small)
             } else {
@@ -178,7 +210,7 @@ private struct GeneralPane: View {
 
     private var opensAtLogin: Binding<Bool> {
         Binding { model.login == .enabled } set: { on in
-            model.attempt { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() }
+            model.attempt(\.error) { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() }
         }
     }
 
@@ -190,7 +222,7 @@ private struct GeneralPane: View {
     }
 
     var body: some View {
-        KeyRows(ids: ["menu", "button", "finder", "rename", "shortcut", "login", "quit"], press: press) { focus in
+        KeyRows(ids: ["menu", "button", "finder", "rename", "shortcut", "login", "uninstall", "quit"], press: press) { focus in
             Section {
                 MenuRow(model: model).row("menu", focus)
                 Toggle(isOn: hasButton) {
@@ -199,21 +231,22 @@ private struct GeneralPane: View {
                         .foregroundStyle(.secondary)
                 }
                 .disabled(!model.menuOn).row("button", focus)
-                SetupRow(title: "See your Finder folder", why: "So new files land where you are", done: model.finderAllowed, button: "Allow…", action: allowFinder)
+                SetupRow(title: "Finder access", why: model.finder == errAEEventNotPermitted ? "Off" : "Puts new files in the open folder",
+                         done: model.finderAllowed, button: model.finder == errAEEventNotPermitted ? "Open Settings…" : "Allow…", action: allowFinder)
                     .row("finder", focus)
                 Group {
                     if model.canRename {
                         Toggle(isOn: $renames) {
                             Text("Name new files right away")
-                            Text("Presses Return for you").foregroundStyle(.secondary)
+                            Text("No need to press Return first").foregroundStyle(.secondary)
                         }
                     } else {
-                        SetupRow(title: "Name new files right away", why: "Lets it press Return for you", done: false, button: "Allow…", action: allowRenaming)
+                        SetupRow(title: "Name new files right away", why: "Skips pressing Return first", done: false, button: "Allow…", action: allowRenaming)
                     }
                 }
                 .row("rename", focus)
             } header: {
-                Text("Press \(model.shortcut.label) in Finder, or right-click, to make a new file.")
+                Text("Right-click in Finder, or press \(model.shortcut.label), to make a new file.")
                     .font(.headline).foregroundStyle(.primary)
             }
             Section {
@@ -235,7 +268,7 @@ private struct GeneralPane: View {
                 if let error = model.error { Text(error).foregroundStyle(.red) }
             } footer: {
                 HStack {
-                    Text("⌘1–⌘4 tabs, ↑↓ move, Space changes").foregroundStyle(.secondary)
+                    Button("Uninstall…", action: model.uninstall).row("uninstall", focus)
                     Spacer()
                     Button("Quit  ⌘Q") { NSApp.terminate(nil) }.row("quit", focus)
                 }
@@ -253,6 +286,7 @@ private struct GeneralPane: View {
         case "finder": if !model.finderAllowed { allowFinder() }
         case "rename": if model.canRename { renames.toggle() } else { allowRenaming() }
         case "login": model.login == .requiresApproval ? SMAppService.openSystemSettingsLoginItems() : (opensAtLogin.wrappedValue.toggle())
+        case "uninstall": model.uninstall()
         default: NSApp.terminate(nil)
         }
     }
@@ -303,7 +337,7 @@ private struct TypesPane: View {
                     }
                 }
             } header: {
-                Text("Drag, or press ⌥↑ and ⌥↓, to choose which gets ⌘1.").font(.callout).foregroundStyle(.secondary)
+                Text("Drag to reorder, or press ⌥↑ or ⌥↓.").font(.callout).foregroundStyle(.secondary)
             }
         }
     }
@@ -349,7 +383,7 @@ private struct ActionsPane: View {
                     .row(action.id, focus)
                 }
             } footer: {
-                Text("These show when you right-click in Finder and choose New File Maker, and when you press \(model.shortcut.label).\n\nFinder hides the right-click menu in iCloud Drive and other cloud folders.").foregroundStyle(.secondary)
+                Text("Press \(model.shortcut.label) in iCloud Drive and other cloud folders, where Finder hides this menu.").foregroundStyle(.secondary)
             }
         }
     }
@@ -379,7 +413,7 @@ private struct TemplatesPane: View {
                         .row(file.path, focus)
                     }
                     if model.files.isEmpty { Text("Add a file and the menu can make copies of it.").foregroundStyle(.secondary) }
-                    if let error = model.error { Text(error).foregroundStyle(.red) }
+                    if let error = model.templateError { Text(error).foregroundStyle(.red) }
                 } footer: {
                     HStack {
                         Button("Open Folder  ⌘O", action: openTemplatesFolder).keyboardShortcut("o")
@@ -402,18 +436,18 @@ private struct TemplatesPane: View {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
         panel.prompt = "Add"
-        if panel.runModal() == .OK { model.attempt { try addTemplates(panel.urls) } }
+        if panel.runModal() == .OK { model.attempt(\.templateError) { try addTemplates(panel.urls) } }
     }
 
     private func remove(_ path: String) {
-        model.attempt {
+        model.attempt(\.templateError) {
             let file = URL(filePath: path)
             model.trashed.append((file, try trashTemplate(file)))
         }
     }
 
     private func undo() {
-        model.attempt {
+        model.attempt(\.templateError) {
             guard let last = model.trashed.popLast() else { return }
             let name = last.from.deletingPathExtension().lastPathComponent  // numbered if the name was taken since
             try FileManager.default.moveItem(at: last.to, to: uniqueURL(in: last.from.deletingLastPathComponent(), name: name, ext: last.from.pathExtension))
@@ -428,8 +462,7 @@ private final class SettingsWindow: NSWindow {
 @MainActor final class SettingsWindowController: NSWindowController {
     private let model: SettingsModel
     private let tabs = NSTabViewController()
-
-    func turnOnMenu() { model.turnOnMenu() }
+    private var timer: Timer?
 
     init(delegate: AppDelegate) {
         model = SettingsModel(delegate: delegate)
@@ -455,15 +488,14 @@ private final class SettingsWindow: NSWindow {
         NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.model.refresh() }
         }
-        // Follows what is changed in Finder and System Settings while the window is open.
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                if self?.window?.isVisible == true { self?.model.refresh() }
+                self?.timer?.invalidate()
+                self?.timer = nil
+                delegate.goBack()
             }
         }
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
-            MainActor.assumeIsolated { delegate.goBack() }
-        }
+        NSApp.mainMenu = mainMenu()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -473,6 +505,10 @@ private final class SettingsWindow: NSWindow {
         let last = Prefs.store.integer(forKey: "settingsPane")
         select(pane ?? Pane(rawValue: last) ?? .general)
         model.refresh()
+        // Follows what is changed in Finder and System Settings while the window is open.
+        timer = timer ?? Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.refresh() }
+        }
         if window?.isVisible == false { window?.center() }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -484,7 +520,7 @@ private final class SettingsWindow: NSWindow {
     }
 
     // Never seen (the app has no menu bar), but its shortcuts work while the window is open.
-    func mainMenu() -> NSMenu {
+    private func mainMenu() -> NSMenu {
         let menu = NSMenu(), main = NSMenu(), item = NSMenuItem()
         for pane in Pane.allCases {
             let entry = NSMenuItem(title: pane.title, action: #selector(pick), keyEquivalent: "\(pane.rawValue + 1)")

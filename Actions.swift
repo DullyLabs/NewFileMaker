@@ -20,7 +20,7 @@ let fileActions: [FileAction] = [
     FileAction(title: "Copy Full Path", summary: "One path per line", symbol: "link", message: "copyPath", key: "c", onByDefault: true),
     FileAction(title: "Copy Name", summary: "One name per line", symbol: "textformat", message: "copyName", key: "n"),
     FileAction(title: "Add to Templates", summary: "Copies it into your templates", symbol: "square.on.square", message: "addToTemplates", key: "t"),
-    FileAction(title: "Make Annotatable PDF", summary: "Markdown files, with room to write by hand", symbol: "applepencil.and.scribble", message: "annotatablePDF", key: "p", onByDefault: true, accepts: "net.daringfireball.markdown"),
+    FileAction(title: "Make PDF for iPad", summary: "Markdown files. Leaves room to write by hand", symbol: "applepencil.and.scribble", message: "annotatablePDF", key: "p", onByDefault: true, accepts: "net.daringfireball.markdown"),
 ]
 
 func copyText(_ lines: [String]) {

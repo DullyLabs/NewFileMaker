@@ -2,6 +2,12 @@ import AppKit
 
 let errAEEventNotPermitted = -1743
 
+// Whether Finder may be asked for its folder; with `ask`, macOS prompts if that's undecided, and waits for the answer.
+func finderAccess(ask: Bool = false) -> OSStatus {
+    let finder = NSAppleEventDescriptor(bundleIdentifier: "com.apple.finder")
+    return AEDeterminePermissionToAutomateTarget(finder.aeDesc, typeWildCard, typeWildCard, ask)
+}
+
 // The folder open in the front Finder window; nil if Automation access to Finder is off.
 func finderDirectory() -> URL? {
     var error: NSDictionary?
@@ -39,23 +45,51 @@ func finderSelection() -> [URL] {
 
 // Selects a new file in Finder and, if allowed, presses Return there so its name is ready to type over.
 @MainActor func reveal(_ file: URL, typed: HeldKeys?) async {
-    guard let typed else { return NSWorkspace.shared.activateFileViewerSelecting([file]) }
-    NSWorkspace.shared.activateFileViewerSelecting([file])
+    if !selectInPlace(file) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+    guard let typed else { return }
     typed.release(to: await startRenaming(file))
+}
+
+// Selects without a second window: on the Desktop itself, or by taking the front window into the folder that was
+// right-clicked. false leaves it to the usual way, which may open a window.
+@MainActor private func selectInPlace(_ file: URL) -> Bool {
+    guard finderAccess() == noErr else { return false }  // asking here would interrupt
+    let folder = file.deletingLastPathComponent().standardizedFileURL
+    func alias(_ url: URL) -> String {
+        "(POSIX file \"\(url.path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" as alias)"
+    }
+    var enter = "if exists Finder window 1 then\nset there to false\ntry\nset there to (insertion location as alias) is theFolder\nend try\nif not there then set target of front Finder window to theFolder\nend if\n"
+    if folder.path != NSHomeDirectory() + "/Desktop" {
+        guard finderDirectory()?.standardizedFileURL.path == folder.deletingLastPathComponent().path else { return false }
+        enter = "set target of front Finder window to theFolder\n"
+    }
+    var error: NSDictionary?
+    NSAppleScript(source: "set theFolder to \(alias(folder))\nset theFile to \(alias(file))\ntell application \"Finder\"\n\(enter)set selection to theFile\nactivate\nend tell")?.executeAndReturnError(&error)
+    return error == nil
 }
 
 // Finder's process once the file's name is being edited, or nil if that didn't happen.
 @MainActor private func startRenaming(_ file: URL) async -> pid_t? {
     let deadline = Date.now + 2
+    var again: Date? = .now + 0.5
     var finder: pid_t?
     while .now < deadline {
         if let finder {
             if isNaming(file, in: finder) { return finder }
-        } else if let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == "com.apple.finder",
-                  finderSelection().map(\.standardizedFileURL.path) == [file.standardizedFileURL.path] {
-            // Pressed once, and only when the new file alone is selected: a second Return would end the naming.
-            finder = app.processIdentifier
-            pressReturn(app.processIdentifier)
+            if let due = again, .now > due, isEditing(in: finder) == false {
+                again = .now + 0.5
+                pressReturn(finder)
+            }
+        } else if let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == "com.apple.finder" {
+            if finderSelection().map(\.standardizedFileURL.path) == [file.standardizedFileURL.path] {
+                // Only when the new file alone is selected, and never while naming: a second Return would end it.
+                (finder, again) = (app.processIdentifier, .now + 0.5)
+                pressReturn(app.processIdentifier)
+            } else if let due = again, .now > due {
+                // Finder, still settling the last name, can ignore the first selection.
+                again = nil
+                _ = selectInPlace(file)
+            }
         }
         try? await Task.sleep(for: .milliseconds(15))
     }
@@ -66,7 +100,13 @@ func finderSelection() -> [URL] {
 // Anything typed in between would be lost or rename another file, so it is held and handed to the name field.
 @MainActor final class HeldKeys {
     var holding = false
-    private let picksFile: (NSEvent) -> Bool
+    // The shortcut, pressed before the name field opened, and all typed after it: replayed once this file is named.
+    static var pressedAgain: ((HeldKeys) -> Void)?
+    private var next: [CGEvent] = []
+    // Keys waiting to be typed into a menu that isn't open yet, and the mark that lets the tap pass them on.
+    private var replay: [CGEvent]?
+    private static let mark: Int64 = 0x4E46_4D4B
+    private var picksFile: (NSEvent) -> Bool
     private var events: [CGEvent] = []
     private var tap: CFMachPort?
     private var finder: pid_t?
@@ -87,16 +127,44 @@ func finderSelection() -> [URL] {
         if let tap { CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes) }
     }
 
+    // Starts over for the next file; what followed the shortcut, and all typed meanwhile, waits for `typeAhead`.
+    func restart(from picksFile: @escaping (NSEvent) -> Bool) {
+        (self.picksFile, holding, finder, events) = (picksFile, false, nil, [])
+        (replay, next) = (Array(next.dropFirst()), [])
+    }
+
+    // Once that menu is open. All at once, so nothing typed now can get in between.
+    func typeAhead() {
+        let keys = replay ?? []
+        replay = nil
+        for event in keys where !hold(event) {
+            event.setIntegerValueField(.eventSourceUserData, value: Self.mark)
+            Self.press(event)
+        }
+    }
+
     private func hold(_ event: CGEvent) -> Bool {
+        if event.getIntegerValueField(.eventSourceUserData) == Self.mark { return false }
+        let shortcut = Prefs.shortcut, key = NSEvent(cgEvent: event)
+        let again = key.flatMap(Shortcut.init).map { $0.keyCode == shortcut.keyCode && $0.modifiers == shortcut.modifiers } == true
+        if !again, let key, isSystemShortcut(key) { return false }
+        if replay != nil, let copy = event.copy() {
+            replay?.append(copy)
+            return true
+        }
+        if holding, !next.isEmpty || again, let copy = event.copy() {
+            next.append(copy)
+            return true
+        }
         if let finder, !event.flags.contains(.maskCommand) {
-            press(event, in: finder)
+            Self.press(event, in: finder)
             return true
         }
         if holding, !event.flags.contains(.maskCommand), let copy = event.copy() {
             events.append(copy)
             return true
         }
-        if !holding, let key = NSEvent(cgEvent: event) { holding = picksFile(key) }
+        if !holding, let key { holding = picksFile(key) }
         return false
     }
 
@@ -104,21 +172,42 @@ func finderSelection() -> [URL] {
     // go the same way for a moment, so they can't overtake the held ones.
     func release(to finder: pid_t? = nil) {
         guard let tap else { return }
-        guard let finder else { return CFMachPortInvalidate(tap) }
-        self.finder = finder
-        for event in events { press(event, in: finder) }
+        replay = nil
+        if let finder {
+            self.finder = finder
+            for event in events { Self.press(event, in: finder) }
+        } else if next.isEmpty {
+            return CFMachPortInvalidate(tap)
+        }
         Task {
-            try? await Task.sleep(for: .milliseconds(300))
-            withExtendedLifetime(self) { CFMachPortInvalidate(tap) }
+            // Long enough for Finder to take the name before the menu opens again.
+            try? await Task.sleep(for: .milliseconds(next.isEmpty ? 300 : 150))
+            if next.isEmpty { CFMachPortInvalidate(tap) } else { Self.pressedAgain?(self) }  // holds on until the menu is open
         }
     }
 
-    private func press(_ event: CGEvent, in pid: pid_t) {
-        event.postToPid(pid)
+    // To one app, or through the system as if typed.
+    static func press(_ event: CGEvent, in pid: pid_t? = nil) {
+        func post(_ event: CGEvent) { if let pid { event.postToPid(pid) } else { event.post(tap: .cghidEventTap) } }
+        post(event)
         guard let up = event.copy() else { return }
         up.type = .keyUp
-        up.postToPid(pid)
+        post(up)
     }
+}
+
+func isSystemShortcut(_ key: NSEvent) -> Bool {
+    let held = key.modifierFlags.intersection([.command, .option, .control, .shift])
+    guard !held.isDisjoint(with: [.command, .control]) else { return false }
+    let char = key.charactersIgnoringModifiers?.first ?? " "
+    return !(held == .command && "1234567890cntpso,".contains(char) || held == [.command, .option] && char.isNumber)
+}
+
+private func isEditing(in pid: pid_t) -> Bool? {
+    var element: CFTypeRef?, role: CFTypeRef?
+    AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute as CFString, &element)
+    guard let element, AXUIElementCopyAttributeValue(element as! AXUIElement, kAXRoleAttribute as CFString, &role) == .success else { return nil }
+    return [kAXTextFieldRole, kAXTextAreaRole].contains(role as? String)
 }
 
 // The focused text holds the file's name, with or without its extension, so it isn't a search field or another rename.

@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// A PDF of a Markdown file with a wide right margin and loose lines, for writing on with Apple Pencil.
+/// "Make PDF for iPad": a PDF of a Markdown file with a wide right margin and loose lines, for writing on with Apple Pencil.
 enum AnnotatablePDF {
     /// Saves "<name>.pdf" beside the Markdown file and returns where it went.
     @MainActor static func save(_ markdown: URL, with printer: WebPDF) async throws -> URL {
@@ -36,6 +36,7 @@ enum AnnotatablePDF {
         pre { white-space: pre-wrap; padding-left: 1em; border-left: 2px solid #ddd }
         table { border-collapse: collapse; width: 100%; font-size: 9.5pt; line-height: 1.6 }
         th, td { text-align: left; vertical-align: top; padding: .5em .6em .5em 0; border-bottom: 1px solid #ccc }
+        th, td { overflow-wrap: break-word } td a { overflow-wrap: anywhere }
         tr:first-child { font-weight: 600 }
         tr, img { break-inside: avoid } img { max-width: 100%; max-height: 430pt }
         a { color: inherit } hr { border: 0; border-top: 1px solid #ccc; margin: 2em 0 }

@@ -58,7 +58,7 @@ RunLoop.main.run(until: .now + 1) // give a late meta refresh time to fire
 check(saveError == nil && PDFDocument(url: saved!)?.string?.contains("Hi") == true, "an email with remote content still saves as a PDF of the email")
 check(hits == 0, "saving an email as a PDF makes no network requests (\(hits) made)")
 
-// Annotatable PDFs.
+// PDFs for iPad.
 let markdown = """
 ---\ntitle: hidden\n---\n# Heading & co\n\n\(String(repeating: "Plenty of words to fill the column. ", count: 60))\n
 - [ ] open\n- [x] done\n\n| A | B |\n|:--|--:|\n| | 2 |\n\n---\n\n```\na < b\n```\n\n![alt](my%20pic.png)\n
@@ -98,7 +98,7 @@ check(Set(stuckPDFs.map(\.lastPathComponent)) == ["Stuck.pdf", "Stuck 2.pdf"], "
 let wide = PDFDocument(url: stuckPDFs[0])!.page(at: 0)!, wideInk = wide.selection(for: wide.bounds(for: .mediaBox))!.bounds(for: wide)
 check(wideInk.maxX <= 317, "a long link in a table stays out of the margin (\(wideInk))")
 let annotate = fileActions.first { $0.message == "annotatablePDF" }!
-check(annotate.takes(note) && !annotate.takes(out.appending(path: "a.txt")) && fileActions[0].takes(out), "only Markdown files can be made annotatable")
+check(annotate.takes(note) && !annotate.takes(out.appending(path: "a.txt")) && fileActions[0].takes(out), "only Markdown files can be made into a PDF for iPad")
 
 let suite = UUID().uuidString
 Prefs.store = UserDefaults(suiteName: suite)!
@@ -115,6 +115,11 @@ func press(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Shortcut? {
 }
 check(press(49, []) == nil && press(49, .shift) == nil, "a key without ⌃, ⌥ or ⌘ can't be the shortcut")
 check(press(96, [])?.label == "F5" && press(49, [.control, .option])?.label == "⌃⌥Space", "function keys and named keys can")
+func system(_ char: String, _ flags: NSEvent.ModifierFlags) -> Bool {
+    isSystemShortcut(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, characters: char, charactersIgnoringModifiers: char, isARepeat: false, keyCode: 0)!)
+}
+check(system("\t", .command) && system(" ", .command) && system("q", .command) && system("3", [.command, .shift]) && system("\u{F702}", .control), "system shortcuts are never held")
+check(!system("a", []) && !system("A", .shift) && !system("1", .command) && !system("0", [.command, .option]) && !system("n", .command), "menu keys and names are")
 let package = out.appending(path: "Doc.rtfd")
 try fm.createDirectory(at: package, withIntermediateDirectories: true)
 check(folder(for: out).path == out.path && folder(for: script).path == out.path && folder(for: package).path == out.path, "a new file uses a folder itself, or the folder a file or document is in")
@@ -126,10 +131,10 @@ func titles(_ clicked: [URL], _ shown: URL?) -> [String] { menuEntries(clicked: 
 let types = Prefs.order.filter(Prefs.isOn).map(\.title), copies = ["invoice 9.txt", "invoice 10.txt", "Makefile", "Skeleton", "starter.sh"]
 let made = ["New in “out”"] + copies + ["-"] + types
 check(titles([], out) == made, "a folder's background says where, then lists templates, then types")
-check(titles([note], out) == ["Copy Full Path", "Make Annotatable PDF", "-"] + made, "Markdown files add the PDF")
-check(titles([script], out).first == "Copy Full Path" && !titles([script], out).contains("Make Annotatable PDF"), "other files don't")
+check(titles([note], out) == ["Copy Full Path", "Make PDF for iPad", "-"] + made, "Markdown files add the PDF")
+check(titles([script], out).first == "Copy Full Path" && !titles([script], out).contains("Make PDF for iPad"), "other files don't")
 let mixed = menuEntries(clicked: [script, note], folder: out, templates: src).compactMap { $0 }
-check(mixed.first { $0.title == "Make Annotatable PDF" }?.request?.items == [note] && mixed.first { $0.title == "Copy Full Path" }?.request?.items.count == 2, "several files: each action gets the ones it takes")
+check(mixed.first { $0.title == "Make PDF for iPad" }?.request?.items == [note] && mixed.first { $0.title == "Copy Full Path" }?.request?.items.count == 2, "several files: each action gets the ones it takes")
 check(mixed.first { $0.title == "Text File" }?.request?.items.map(\.path) == [out.path], "a new file goes beside the right-clicked one")
 Prefs.store.set(false, forKey: Prefs.key(fileActions[0]))
 check(!titles([note], out).contains("Copy Full Path"), "an action switched off leaves the menu")

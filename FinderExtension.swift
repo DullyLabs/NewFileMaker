@@ -8,11 +8,13 @@ enum FinderExtension {
 
     static var isOn: Bool { FIFinderSyncController.isExtensionEnabled }
 
-    private static func pluginkit(_ arguments: String...) {
-        let process = Process()
-        (process.executableURL, process.arguments) = (URL(filePath: "/usr/bin/pluginkit"), arguments)
-        guard (try? process.run()) != nil else { return }
+    @discardableResult private static func pluginkit(_ arguments: String...) -> String {
+        let process = Process(), output = Pipe()
+        (process.executableURL, process.arguments, process.standardOutput) = (URL(filePath: "/usr/bin/pluginkit"), arguments, output)
+        guard (try? process.run()) != nil else { return "" }
+        let data = (try? output.fileHandleForReading.readToEnd()) ?? Data()
         process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
     }
 
     static func turnOn() async {
@@ -21,11 +23,15 @@ enum FinderExtension {
         // Right after the first -a, pluginkit can take some seconds to accept this.
         for _ in 1...20 {
             pluginkit("-e", "use", "-i", id)
-            if isOn { return }
+            // isOn is always false in the process build.sh starts, so pluginkit is asked too.
+            let listed = pluginkit("-m", "-v", "-i", id)
+            if isOn || listed.hasPrefix("+") && listed.contains(appex) { return }
             try? await Task.sleep(for: .milliseconds(500))
         }
         FIFinderSyncController.showExtensionManagementInterface()
     }
+
+    static func turnOff() { pluginkit("-e", "ignore", "-i", id) }
 
     private static var toolbar: [String: Any] {
         CFPreferencesAppSynchronize(finder)
@@ -42,10 +48,11 @@ enum FinderExtension {
     }
 
     // Finder writes its toolbar back as it quits, so the change goes in between.
-    @MainActor static func setButton(_ on: Bool) async -> Bool {
+    @MainActor static func setButton(_ on: Bool, meanwhile: () -> Void = {}) async -> Bool {
         await restartFinder {
             CFPreferencesSetAppValue(toolbarKey, toolbarConfiguration(toolbar, button: on) as CFDictionary, finder)
             CFPreferencesAppSynchronize(finder)
+            meanwhile()
         }
     }
 
