@@ -4,6 +4,7 @@ struct Request: Equatable {
     var command: String
     var items: [URL] = []
     var template: String?
+    var asksFinder = false  // for what is selected or open, where the toolbar button isn't told
 
     static let scheme = "newfilemaker", tokenKey = "menuToken"
 
@@ -11,13 +12,15 @@ struct Request: Equatable {
         var parts = URLComponents()
         (parts.scheme, parts.host) = (Self.scheme, command)
         parts.queryItems = [URLQueryItem(name: "token", value: token)] + items.map { URLQueryItem(name: "path", value: $0.path(percentEncoded: false)) }
-            + (template.map { [URLQueryItem(name: "template", value: $0)] } ?? [])
+            + (template.map { [URLQueryItem(name: "template", value: $0)] } ?? []) + (asksFinder ? [URLQueryItem(name: "ask", value: nil)] : [])
         return parts.url!
     }
 
     var makesFile: Bool { command == "template" || command.hasPrefix("new.") }
 
-    init(_ command: String, _ items: [URL] = [], template: String? = nil) { (self.command, self.items, self.template) = (command, items, template) }
+    init(_ command: String, _ items: [URL] = [], template: String? = nil, asksFinder: Bool = false) {
+        (self.command, self.items, self.template, self.asksFinder) = (command, items, template, asksFinder)
+    }
 
     init?(_ url: URL, token: String, templates folder: URL = templatesFolder) {
         guard url.scheme == Self.scheme, let command = url.host(percentEncoded: false), !token.isEmpty,
@@ -25,14 +28,15 @@ struct Request: Equatable {
               query.first(where: { $0.name == "token" })?.value == token else { return nil }
         let paths = query.filter { $0.name == "path" }.compactMap(\.value)
         guard paths.allSatisfy({ $0.hasPrefix("/") && FileManager.default.fileExists(atPath: $0) }) else { return nil }
-        self.init(command, paths.map { URL(filePath: $0) }, template: query.first { $0.name == "template" }?.value)
+        self.init(command, paths.map { URL(filePath: $0) }, template: query.first { $0.name == "template" }?.value, asksFinder: query.contains { $0.name == "ask" })
+        if asksFinder, !paths.isEmpty { return nil }
         var isFolder: ObjCBool = false
-        let oneFolder = paths.count == 1 && FileManager.default.fileExists(atPath: paths[0], isDirectory: &isFolder) && isFolder.boolValue
+        let oneFolder = asksFinder || paths.count == 1 && FileManager.default.fileExists(atPath: paths[0], isDirectory: &isFolder) && isFolder.boolValue
         switch command {
         case "settings", "menu": break
         case "template": guard oneFolder, templates(in: folder).contains(where: { $0.lastPathComponent == template }) else { return nil }
         case _ where fileTypes.contains { "new.\($0.id)" == command }: guard oneFolder else { return nil }
-        default: guard !paths.isEmpty, fileActions.contains(where: { $0.message == command }) else { return nil }
+        default: guard asksFinder || !paths.isEmpty, fileActions.contains(where: { $0.message == command }) else { return nil }
         }
     }
 }
@@ -42,23 +46,26 @@ struct Entry {
     var key = "", modifiers: NSEvent.ModifierFlags = .command
 }
 
-func menuEntries(clicked: [URL], folder shown: URL?, templates folder: URL = templatesFolder) -> [Entry?] {
+func menuEntries(clicked: [URL], folder shown: URL?, templates folder: URL = templatesFolder, asksFinder: Bool = false, copiesPath: Bool = true) -> [Entry?] {
     var entries: [Entry?] = []
-    for action in fileActions where Prefs.isOn(action) {
+    for action in fileActions where Prefs.isOn(action) && (copiesPath || !action.isService) {
         let items = clicked.filter(action.takes)
-        if !items.isEmpty { entries.append(Entry(title: action.title, icon: symbol(action.symbol), request: Request(action.message, items), key: action.key)) }
+        if asksFinder || !items.isEmpty { entries.append(Entry(title: action.title, icon: symbol(action.symbol), request: Request(action.message, items, asksFinder: asksFinder), key: action.key)) }
     }
-    guard let dir = clicked.first.map(folder(for:)) ?? shown else { return entries }
+    let dir = clicked.first.map(folder(for:)) ?? shown
+    guard asksFinder || dir != nil else { return entries }
+    let place = dir.map { [$0] } ?? []
     let own = templates(in: folder).enumerated().map { i, file in
-        Entry(title: short(file.lastPathComponent), icon: fileIcon(file), request: Request("template", [dir], template: file.lastPathComponent), key: shortcutDigit(i), modifiers: [.command, .option])
+        Entry(title: short(file.lastPathComponent), icon: fileIcon(file), request: Request("template", place, template: file.lastPathComponent, asksFinder: asksFinder), key: shortcutDigit(i), modifiers: [.command, .option])
     }
     let types = Prefs.order.filter(Prefs.isOn).enumerated().map { i, type in
-        Entry(title: type.title, icon: icon(type), request: Request("new.\(type.id)", [dir]), key: shortcutDigit(i))
+        Entry(title: type.title, icon: icon(type), request: Request("new.\(type.id)", place, asksFinder: asksFinder), key: shortcutDigit(i))
     }
     let groups = [own, types].filter { !$0.isEmpty }
     if groups.isEmpty { return entries }
     if !entries.isEmpty { entries.append(nil) }
-    entries.append(Entry(title: "New in “\(short(FileManager.default.displayName(atPath: dir.path)))”", icon: nil, request: nil))
+    let name = dir.map { "“\(short(FileManager.default.displayName(atPath: $0.path)))”" } ?? "Selected or Open Folder"
+    entries.append(Entry(title: "New in \(name)", icon: nil, request: nil))
     entries += groups.map { $0.map(Optional.some) }.joined(separator: [nil])
     return entries
 }

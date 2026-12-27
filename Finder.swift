@@ -21,6 +21,11 @@ func newFileFolder(path: String?, errorNumber: Int?) -> URL? {
     return URL(fileURLWithPath: path ?? NSHomeDirectory() + "/Desktop")
 }
 
+// The folder the front Finder window shows; nil in Recents and searches.
+func frontWindowFolder() -> URL? {
+    NSAppleScript(source: "tell application \"Finder\" to POSIX path of (target of front Finder window as alias)")?.executeAndReturnError(nil).stringValue.map { URL(filePath: $0) }
+}
+
 enum MailSelection: Equatable { case emails([String]), denied, failed(String) }
 
 // The raw source of each email selected in Mail, or why it couldn't be read.

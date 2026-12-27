@@ -23,10 +23,16 @@ cat > $APP/Contents/Info.plist <<PLIST
 <key>NSAppleEventsUsageDescription</key><string>New File Maker finds the open folder, shows new files there, and reads emails you save as PDFs.</string>
 $(for place in DesktopFolder DocumentsFolder DownloadsFolder RemovableVolumes NetworkVolumes; do echo "<key>NS${place}UsageDescription</key><string>New File Maker needs this to make your new file there.</string>"; done)
 <key>NSServices</key><array><dict>
+<key>NSMenuItem</key><dict><key>default</key><string>Copy Full Path</string></dict>
+<key>NSMessage</key><string>copyPath</string>
+<key>NSPortName</key><string>NewFileMaker</string>
+<key>NSRequiredContext</key><dict><key>NSApplicationIdentifier</key><string>com.apple.finder</string></dict>
+<key>NSSendFileTypes</key><array><string>public.item</string></array>
+</dict><dict>
 <key>NSMenuItem</key><dict><key>default</key><string>New File Maker…</string></dict>
 <key>NSMessage</key><string>openMenu</string>
 <key>NSPortName</key><string>NewFileMaker</string>
-<key>NSRequiredContext</key><dict/>
+<key>NSRequiredContext</key><dict><key>NSApplicationIdentifier</key><string>com.apple.finder</string></dict>
 <key>NSSendFileTypes</key><array><string>public.item</string></array>
 </dict></array>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.dulangaj.NewFileMaker</string><key>CFBundleURLSchemes</key><array><string>newfilemaker</string></array></dict></array>

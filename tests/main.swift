@@ -136,8 +136,8 @@ check(titles([script], out).first == "Copy Full Path" && !titles([script], out).
 let mixed = menuEntries(clicked: [script, note], folder: out, templates: src).compactMap { $0 }
 check(mixed.first { $0.title == "Make PDF for iPad" }?.request?.items == [note] && mixed.first { $0.title == "Copy Full Path" }?.request?.items.count == 2, "several files: each action gets the ones it takes")
 check(mixed.first { $0.title == "Text File" }?.request?.items.map(\.path) == [out.path], "a new file goes beside the right-clicked one")
-Prefs.store.set(false, forKey: Prefs.key(fileActions[0]))
-check(!titles([note], out).contains("Copy Full Path"), "an action switched off leaves the menu")
+for action in [fileActions[0], annotate] { Prefs.store.set(false, forKey: Prefs.key(action)) }
+check(titles([note], out).first == "Copy Full Path" && !titles([note], out).contains("Make PDF for iPad"), "an action switched off leaves the menu; Copy Full Path has no switch")
 
 let listed = menuEntries(clicked: [], folder: out, templates: src).compactMap { $0 }
 check(listed.first { $0.title == "Text File" }?.key == "1" && listed.first { $0.title == "Text File" }?.modifiers == .command, "⌘1 is the first type, whatever the templates")
@@ -154,6 +154,13 @@ for request in [Request("new.txt", folderItem), Request("copyPath", noteItem + f
 check(accepted(Request("new.txt", folderItem), "guess") == nil, "a request without the app's token is refused")
 check(accepted(Request("delete", noteItem)) == nil && accepted(Request("new.exe", folderItem)) == nil, "unknown commands are refused")
 check(accepted(Request("new.txt", noteItem)) == nil && accepted(Request("copyPath")) == nil && accepted(Request("copyPath", [URL(filePath: "/nope")])) == nil, "a new file needs a folder, and actions need real files")
+for request in [Request("new.txt", asksFinder: true), Request("copyPath", asksFinder: true), Request("template", template: "Makefile", asksFinder: true)] {
+    check(accepted(request) == request, "\(request.command) goes through for the app to ask Finder where")
+}
+check(accepted(Request("new.txt", asksFinder: true), "guess") == nil && accepted(Request("delete", asksFinder: true)) == nil && accepted(Request("new.txt", folderItem, asksFinder: true)) == nil, "asking Finder needs the token, a known command and no path")
+let asking = menuEntries(clicked: [], folder: nil, templates: src, asksFinder: true).compactMap { $0 }
+check(asking.contains { $0.title == "Copy Full Path" } && asking.allSatisfy { $0.request?.asksFinder != false }, "the toolbar button lists everything in iCloud")
+check(!menuEntries(clicked: noteItem, folder: nil, templates: src, copiesPath: false).contains { $0?.title == "Copy Full Path" }, "Copy Full Path isn't in the menu beside its own item")
 check(accepted(Request("template", folderItem, template: "../out")) == nil, "only files in the templates folder are copied")
 
 // The toolbar button.

@@ -364,12 +364,13 @@ private struct TypesPane: View {
 private struct ActionsPane: View {
     @ObservedObject var model: SettingsModel
     @State private var on = Set(fileActions.filter(Prefs.isOn).map(\.id))
+    private let switches = fileActions.filter { !$0.isService }
 
     var body: some View {
-        KeyRows(ids: ["menu"] + fileActions.map(\.id), press: toggle) { focus in
+        KeyRows(ids: ["menu"] + switches.map(\.id), press: toggle) { focus in
             Section { MenuRow(model: model).row("menu", focus) }
             Section {
-                ForEach(fileActions) { action in
+                ForEach(switches) { action in
                     Toggle(isOn: Binding { on.contains(action.id) } set: { _ in toggle(action.id) }) {
                         HStack {
                             VStack(alignment: .leading) {
@@ -383,7 +384,7 @@ private struct ActionsPane: View {
                     .row(action.id, focus)
                 }
             } footer: {
-                Text("Finder hides this menu in iCloud Drive and other cloud folders. There, right-click a file and choose New File Maker… at the bottom, or press \(model.shortcut.label).").foregroundStyle(.secondary)
+                Text("Finder hides this menu in iCloud Drive and other cloud folders. There, right-click a file and choose New File Maker…, use the toolbar button, or press \(model.shortcut.label). Copy Full Path is an item of its own, everywhere.").foregroundStyle(.secondary)
             }
         }
     }

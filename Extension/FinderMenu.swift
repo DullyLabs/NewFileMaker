@@ -29,11 +29,10 @@ import FinderSync
         let selected = kind == .contextualMenuForContainer ? [] : finder.selectedItemURLs() ?? []
         let clicked = kind == .contextualMenuForSidebar ? finder.targetedURL().map { [$0] } ?? [] : selected
         let shown = finder.targetedURL().flatMap { $0.path.isEmpty ? nil : $0 }
-        var entries = menuEntries(clicked: clicked, folder: shown)
-        // Recents, searches and cloud folders give no folder here; the app can ask Finder for it.
-        if kind == .toolbarItemMenu && clicked.isEmpty && shown == nil {
-            entries = [Entry(title: "New File…", icon: symbol("doc.badge.plus"), request: Request("menu"))]
-        }
+        // Recents, searches and cloud folders give no folder here; the app asks Finder for it once an item is picked.
+        let asksFinder = kind == .toolbarItemMenu && clicked.isEmpty && shown == nil
+        // Beside files, Copy Full Path is an item of its own.
+        var entries = menuEntries(clicked: clicked, folder: shown, asksFinder: asksFinder, copiesPath: kind != .contextualMenuForItems)
         requests = []
         let menu = NSMenu()
         menu.autoenablesItems = false

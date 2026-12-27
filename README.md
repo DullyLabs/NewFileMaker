@@ -6,9 +6,11 @@ Makes new files in Finder. Right-click and choose New File Maker, or press ⌃Sp
 
 Every menu says where the file will go, under New in “Folder”: the folder open in the front Finder window, or inside the selected folder, or beside the selected file. It lands there, selected, without a second window: the Desktop's files stay on the Desktop (a window showing something else goes there to name one), and a right-clicked folder opens in the window you're in. If `Untitled.txt` already exists you get `Untitled 2.txt`, and so on. Shell scripts start with a `#!/bin/zsh` line and are already executable. Pages files are blank documents.
 
-The right-click menu works on a file, a folder, several files, and the empty space of a window or the Desktop. On a folder, new files go inside it; on a file, beside it. The Finder toolbar button shows the same list for what is selected, plus Settings. Recents and searches have no folder: there, right-click a file, or use ⌃Space, which offers the Desktop. Where the button can't tell the folder, as in Recents, it shows New File…, which opens the ⌃Space menu.
+The right-click menu works on a file, a folder, several files, and the empty space of a window or the Desktop. On a folder, new files go inside it; on a file, beside it. The Finder toolbar button shows the same list for what is selected, plus Settings. Recents and searches have no folder: there, right-click a file, or use ⌃Space, which offers the Desktop. In iCloud Drive the button can't tell the folder until you pick something, so it says New in Selected or Open Folder. In Recents, with nothing selected, picking a file type opens the ⌃Space menu.
 
-External drives work like any folder; Finder shows the app's icon beside them in its sidebar. Finder hides the right-click menu in iCloud Drive and other cloud folders. There, right-click a file or folder and choose New File Maker… near the bottom, or press ⌃Space. Other folders show that item too, under the usual menu.
+External drives work like any folder; Finder shows the app's icon beside them in its sidebar. Finder hides the right-click menu in iCloud Drive and other cloud folders. There, right-click a file or folder and choose New File Maker… near the bottom, use the toolbar button, or press ⌃Space. Other folders show that item too, under the usual menu.
+
+Copy Full Path is its own right-click item on files and folders everywhere, iCloud Drive included. Copy Full Path and New File Maker… are macOS Services: hide them in System Settings > Keyboard > Keyboard Shortcuts > Services.
 
 ## Shortcuts
 
@@ -34,7 +36,7 @@ Right-click a Markdown file and choose New File Maker > Make PDF for iPad (or se
 
 - General: switch on what the app needs, add or remove the Finder toolbar button (this restarts Finder, unless it is busy copying), change ⌃Space, stop naming files right away, stop opening at login, uninstall, or quit.
 - File Types: switch types on or off, and put them in the order you want ⌘1, ⌘2 and so on. CSS, JavaScript, TypeScript, SQL, XML and YAML start switched off.
-- Right-Click Menu: choose which of Copy Full Path, Copy Name, Add to Templates and Make PDF for iPad appear.
+- Right-Click Menu: choose which of Copy Name, Add to Templates and Make PDF for iPad appear.
 - Templates: add your own files, and the menu makes copies of them. A removed one goes to the Trash; ⌘Z brings it back, numbered if the name has been taken since. `Invoice.numbers` gives `Invoice.numbers`, then `Invoice 2.numbers`. They are kept in `~/Library/Application Support/NewFileMaker/Templates`.
 
 ## Install

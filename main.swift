@@ -56,10 +56,20 @@ final class Picker: NSObject {
 
     // The right-click item for cloud folders, where Finder hides extensions' menus.
     @objc func openMenu(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
-        let items = (pboard.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []).map { $0.standardizedFileURL }
+        let items = files(pboard)
         guard !items.isEmpty else { return }
         // After replying, so Finder isn't left waiting on the menu.
         DispatchQueue.main.async { self.showMenu(clicked: items) }
+    }
+
+    // Copy Full Path's own right-click item, in every folder.
+    @objc func copyPath(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        let items = files(pboard)
+        if !items.isEmpty { copyPaths(items) }
+    }
+
+    private func files(_ pboard: NSPasteboard) -> [URL] {
+        (pboard.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []).map { $0.standardizedFileURL }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -94,6 +104,7 @@ final class Picker: NSObject {
     }
 
     private func handle(_ request: Request, typed: HeldKeys? = nil) {
+        if request.asksFinder { return ask(request) }
         switch request.command {
         case "settings": return settings.show()
         case "menu": return showMenu()
@@ -111,6 +122,23 @@ final class Picker: NSObject {
         } else if let name = request.template {
             create(typed) { try copyTemplate(templatesFolder.appending(path: name), to: folder) }
         }
+    }
+
+    // Fills in what the toolbar button wasn't told. With no folder to use, as in Recents, the menu says where a file would go.
+    private func ask(_ request: Request) {
+        guard finderAccess() == noErr else { return allowFinder() }
+        let selection = finderSelection()
+        var request = request
+        request.asksFinder = false
+        if let action = fileActions.first(where: { $0.message == request.command }) {
+            request.items = selection.filter(action.takes)
+            if action.isService, selection.isEmpty { request.items = frontWindowFolder().map { [$0] } ?? [] }
+            if request.items.isEmpty { return show("Nothing to use “\(action.title)” on", "Select a file in Finder first.") }
+        } else {
+            guard let dir = selection.first.map(folder(for:)) ?? frontWindowFolder() else { return showMenu() }
+            request.items = [dir]
+        }
+        handle(request)
     }
 
     // Opening the app again.
@@ -151,7 +179,7 @@ final class Picker: NSObject {
         // As from right-click: inside a selected folder, else beside the selected file, else the front window's.
         // nil with Finder access off: the menu still opens, for everything that needs no folder.
         let dir = selection.first.map(folder(for:)) ?? finderDirectory()
-        let picker = Picker(), menu = makeMenu(picker, selection: selection, in: dir)
+        let picker = Picker(), menu = makeMenu(picker, selection: selection, in: dir, copiesPath: clicked == nil)
         let settingsWasKey = builtSettings?.window?.isKeyWindow == true
         NSApp.activate(ignoringOtherApps: true)
         // An open menu holds the shortcut back until it closes, then would open again; a hidden item closes it instead.
@@ -178,8 +206,8 @@ final class Picker: NSObject {
         if let request = picker.request { handle(request, typed: typed) }
     }
 
-    private func makeMenu(_ picker: Picker, selection: [URL], in dir: URL?) -> NSMenu {
-        var entries = menuEntries(clicked: selection, folder: dir)
+    private func makeMenu(_ picker: Picker, selection: [URL], in dir: URL?, copiesPath: Bool) -> NSMenu {
+        var entries = menuEntries(clicked: selection, folder: dir, copiesPath: copiesPath)
         if dir == nil {
             entries = [Entry(title: "Finder access is off", icon: nil, request: nil),
                        Entry(title: "Allow Finder Access…", icon: symbol("lock.open"), request: Request("allowFinder"))]
@@ -257,7 +285,7 @@ final class Picker: NSObject {
 
     private func run(_ action: FileAction, on items: [URL]) {
         switch action.message {
-        case "copyPath": copyText(items.map { $0.path(percentEncoded: false) }.map { $0.count > 1 && $0.hasSuffix("/") ? String($0.dropLast()) : $0 })
+        case "copyPath": copyPaths(items)
         case "copyName": copyText(items.map(\.lastPathComponent))
         case "addToTemplates":
             do {
