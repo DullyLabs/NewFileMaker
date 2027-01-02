@@ -72,6 +72,32 @@ check(html.contains("<hr><pre>a &lt; b"), "rules and code blocks")
 try Data(base64Encoded: png)!.write(to: out.appending(path: "my pic.png"))
 check(try AnnotatablePDF.page(markdown, at: note).contains("src=\"data:image/png;base64,"), "images beside the file go in the page")
 try Data(markdown.utf8).write(to: note)
+let inner = out.appending(path: "Inner"), innerNote = inner.appending(path: "Inner.md")
+try fm.createDirectory(at: inner.appending(path: "pics"), withIntermediateDirectories: true)
+for name in ["pics/a.png", "notes.txt", "plain"] { try Data(base64Encoded: png)!.write(to: inner.appending(path: name)) }
+try fm.createSymbolicLink(at: inner.appending(path: "link.png"), withDestinationURL: out.appending(path: "my pic.png"))
+func images(_ source: String) throws -> Int { try AnnotatablePDF.page("![words](\(source))", at: innerNote).components(separatedBy: "<img").count - 1 }
+for source in ["pics/a.png", inner.path.replacingOccurrences(of: " ", with: "%20") + "/pics/a.png", "data:image/png;base64,\(png)"] { check(try images(source) == 1, "an image in the file's folder is shown (\(source.prefix(12)))") }
+for source in ["../my%20pic.png", "pics/../../my%20pic.png", "%2e%2e/my%20pic.png", out.path + "/my%20pic.png", "file://" + out.path + "/my%20pic.png", "link.png", "notes.txt", "plain", "\(remote)/p.png"] {
+    check(try images(source) == 0 && AnnotatablePDF.page("![words](\(source))", at: innerNote).contains("words"), "others show their description (\(source.prefix(12)))")
+}
+let written = try AnnotatablePDF.page("a<br>b H<sub>2</sub>O <!-- todo --> <img src=\"\(remote)/p.png\">\n\n<iframe src='\(remote)/f'></iframe>\n\n<b onclick=x>c</b>", at: innerNote)
+check(written.contains("a<br>b H<sub>2</sub>O") && !written.contains("todo"), "line breaks and other plain HTML formatting work, and comments are left out")
+check(written.contains("&lt;img src=") && written.contains("&lt;iframe") && written.contains("&lt;b onclick"), "other HTML shows as written")
+try Data("Hi ![x](\(remote)/p.png)\n\n<img src=\"\(remote)/h.png\">\n\n<style>@import url(\(remote)/i.css)</style>\n\n<meta http-equiv=\"refresh\" content=\"0;url=\(remote)/x\">".utf8).write(to: innerNote)
+var innerPDF: URL?
+Task { @MainActor in
+    do { innerPDF = try await AnnotatablePDF.save(innerNote, with: WebPDF()) } catch { saveError = error }
+}
+while innerPDF == nil && saveError == nil { RunLoop.main.run(until: .now + 0.05) }
+RunLoop.main.run(until: .now + 1)
+check(saveError == nil && PDFDocument(url: innerPDF!)?.string?.contains("Hi") == true && hits == 0, "a PDF for iPad is made offline (\(hits) requests)")
+var offline: Bool?
+Task { @MainActor in
+    do { let printer = WebPDF(); try await printer.blockRemote(); try await printer.save(html: "<img src='\(remote)/p.png'>Hi", to: out.appending(path: "Offline.pdf")); offline = true } catch { saveError = error }
+}
+while offline == nil && saveError == nil { RunLoop.main.run(until: .now + 0.05) }
+check(saveError == nil && hits == 0, "a page with web images is saved without loading them")
 check(try AnnotatablePDF.page("---\n\nIntro\n\n---\n\nRest", at: note).contains("Intro"), "a document opening with a rule keeps its text")
 check(try AnnotatablePDF.page("- [ ]\n- [x] b", at: note).contains("☐</p>"), "a task with no text gets a box")
 let stuck = out.appending(path: "Stuck.md"), long = String(repeating: "abcdefghij", count: 12)
@@ -94,7 +120,7 @@ let ink = pdf.page(at: 0)!.selection(for: pdf.page(at: 0)!.bounds(for: .mediaBox
 check(ink.minX >= 34 && ink.maxX > 250 && ink.maxX <= 317, "the right margin is left clear (\(ink))")
 let limit = Date.now + 25
 while stuckPDFs.count < 2 && saveError == nil && .now < limit { RunLoop.main.run(until: .now + 0.05) }
-check(Set(stuckPDFs.map(\.lastPathComponent)) == ["Stuck.pdf", "Stuck 2.pdf"], "PDFs made at once get their own names, even when an image never loads")
+check(Set(stuckPDFs.map(\.lastPathComponent)) == ["Stuck.pdf", "Stuck 2.pdf"], "PDFs made at once get their own names")
 let wide = PDFDocument(url: stuckPDFs[0])!.page(at: 0)!, wideInk = wide.selection(for: wide.bounds(for: .mediaBox))!.bounds(for: wide)
 check(wideInk.maxX <= 317, "a long link in a table stays out of the margin (\(wideInk))")
 let annotate = fileActions.first { $0.message == "annotatablePDF" }!
@@ -146,22 +172,36 @@ check(short(String(repeating: "a", count: 36)).count == 36 && short(String(repea
 check(fileTypes.allSatisfy { icon($0) != nil } && Set(fileTypes.map { "\($0.symbol) \($0.tint)" }).count == fileTypes.count, "every type has its own icon")
 
 // What the app accepts from that menu.
-let token = "secret", folderItem = [URL(filePath: out.path)], noteItem = [URL(filePath: note.path)]
-func accepted(_ request: Request, _ sent: String = token) -> Request? { Request(request.url(token: sent), token: token, templates: src) }
+let folderItem = [URL(filePath: out.path)], noteItem = [URL(filePath: note.path)]
+func accepted(_ request: Request) -> Request? { Request(request.url, templates: src) }
 for request in [Request("new.txt", folderItem), Request("copyPath", noteItem + folderItem), Request("template", folderItem, template: "Makefile"), Request("settings"), Request("menu")] {
     check(accepted(request)?.command == request.command && accepted(request)?.items.map(\.path) == request.items.map(\.path) && accepted(request)?.template == request.template, "\(request.command) goes through")
 }
-check(accepted(Request("new.txt", folderItem), "guess") == nil, "a request without the app's token is refused")
+var ownToken = audit_token_t(), ownCount = mach_msg_type_number_t(MemoryLayout<audit_token_t>.size / MemoryLayout<natural_t>.size)
+_ = withUnsafeMutablePointer(to: &ownToken) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(ownCount)) { task_info(mach_task_self_, task_flavor_t(TASK_AUDIT_TOKEN), $0, &ownCount) } }
+check(!FinderExtension.isMenu(withUnsafeBytes(of: ownToken) { Data($0) }) && !FinderExtension.isMenu(Data()) && !FinderExtension.sent(nil), "requests come from the Finder menu only")
 check(accepted(Request("delete", noteItem)) == nil && accepted(Request("new.exe", folderItem)) == nil, "unknown commands are refused")
 check(accepted(Request("new.txt", noteItem)) == nil && accepted(Request("copyPath")) == nil && accepted(Request("copyPath", [URL(filePath: "/nope")])) == nil, "a new file needs a folder, and actions need real files")
 for request in [Request("new.txt", asksFinder: true), Request("copyPath", asksFinder: true), Request("template", template: "Makefile", asksFinder: true)] {
     check(accepted(request) == request, "\(request.command) goes through for the app to ask Finder where")
 }
-check(accepted(Request("new.txt", asksFinder: true), "guess") == nil && accepted(Request("delete", asksFinder: true)) == nil && accepted(Request("new.txt", folderItem, asksFinder: true)) == nil, "asking Finder needs the token, a known command and no path")
+check(accepted(Request("delete", asksFinder: true)) == nil && accepted(Request("new.txt", folderItem, asksFinder: true)) == nil, "asking Finder needs a known command and no path")
 let asking = menuEntries(clicked: [], folder: nil, templates: src, asksFinder: true).compactMap { $0 }
 check(asking.contains { $0.title == "Copy Full Path" } && asking.allSatisfy { $0.request?.asksFinder != false }, "the toolbar button lists everything in iCloud")
 check(!menuEntries(clicked: noteItem, folder: nil, templates: src, copiesPath: false).contains { $0?.title == "Copy Full Path" }, "Copy Full Path isn't in the menu beside its own item")
 check(accepted(Request("template", folderItem, template: "../out")) == nil, "only files in the templates folder are copied")
+
+// A template can be a link to a file or folder kept elsewhere.
+let links = root.appending(path: "links")
+try fm.createDirectory(at: links, withIntermediateDirectories: true)
+func linked(_ name: String, _ target: String) throws -> URL {
+    try fm.createSymbolicLink(atPath: links.appending(path: name).path, withDestinationPath: target)
+    return links.appending(path: name)
+}
+check(fm.fileExists(atPath: try copyTemplate(linked("Kit", src.appending(path: "Skeleton").path), to: links).appending(path: "sub/a.txt").path), "a linked template is copied whole")
+for (i, target) in [realHome.path, realHome.path + "/Documents", realHome.path.uppercased() + "/documents", "/System/Volumes/Data" + realHome.path + "/Desktop", links.path + "/Kit/../../../../../../../../..", "/"].enumerated() {
+    check(try !canBeTemplate(linked("Link \(i)", target)), "a link to a standard folder or disk can't be a template (\(i))")
+}
 
 // The toolbar button.
 let ours: [String: Any] = ["_CFURLAliasData": Data("x/NewFileMaker.app/y".utf8)], theirs: [String: Any] = ["_CFURLAliasData": Data("x/Other.app".utf8)]

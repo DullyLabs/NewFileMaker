@@ -6,6 +6,20 @@ enum FinderExtension {
     private static let finder = "com.apple.finder" as CFString, toolbarKey = "NSToolbar Configuration Browser" as CFString
     private static let items = "TB Item Identifiers", plists = "TB Item Plists"
 
+    // Whether the menu sent this event, going by the sender macOS recorded and its signature.
+    static func sent(_ event: NSAppleEventDescriptor?) -> Bool {
+        guard let sender = event?.attributeDescriptor(forKeyword: AEKeyword(keySenderAuditTokenAttr))?.data else { return false }
+        return isMenu(sender)
+    }
+
+    static func isMenu(_ auditToken: Data) -> Bool {
+        var code: SecCode?, menu: SecRequirement?
+        SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: auditToken] as CFDictionary, [], &code)
+        SecRequirementCreateWithString("anchor apple generic and certificate leaf[subject.OU] = \"2XV54UZZ96\" and identifier \"\(id)\"" as CFString, [], &menu)
+        guard let code, let menu else { return false }
+        return SecCodeCheckValidity(code, [], menu) == errSecSuccess
+    }
+
     static var isOn: Bool { FIFinderSyncController.isExtensionEnabled }
 
     @discardableResult private static func pluginkit(_ arguments: String...) -> String {

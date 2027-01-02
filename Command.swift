@@ -6,12 +6,12 @@ struct Request: Equatable {
     var template: String?
     var asksFinder = false  // for what is selected or open, where the toolbar button isn't told
 
-    static let scheme = "newfilemaker", tokenKey = "menuToken"
+    static let scheme = "newfilemaker"
 
-    func url(token: String) -> URL {
+    var url: URL {
         var parts = URLComponents()
         (parts.scheme, parts.host) = (Self.scheme, command)
-        parts.queryItems = [URLQueryItem(name: "token", value: token)] + items.map { URLQueryItem(name: "path", value: $0.path(percentEncoded: false)) }
+        parts.queryItems = items.map { URLQueryItem(name: "path", value: $0.path(percentEncoded: false)) }
             + (template.map { [URLQueryItem(name: "template", value: $0)] } ?? []) + (asksFinder ? [URLQueryItem(name: "ask", value: nil)] : [])
         return parts.url!
     }
@@ -22,10 +22,10 @@ struct Request: Equatable {
         (self.command, self.items, self.template, self.asksFinder) = (command, items, template, asksFinder)
     }
 
-    init?(_ url: URL, token: String, templates folder: URL = templatesFolder) {
-        guard url.scheme == Self.scheme, let command = url.host(percentEncoded: false), !token.isEmpty,
-              let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-              query.first(where: { $0.name == "token" })?.value == token else { return nil }
+    init?(_ url: URL, templates folder: URL = templatesFolder) {
+        guard url.scheme == Self.scheme, let command = url.host(percentEncoded: false),
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let query = parts.queryItems ?? []
         let paths = query.filter { $0.name == "path" }.compactMap(\.value)
         guard paths.allSatisfy({ $0.hasPrefix("/") && FileManager.default.fileExists(atPath: $0) }) else { return nil }
         self.init(command, paths.map { URL(filePath: $0) }, template: query.first { $0.name == "template" }?.value, asksFinder: query.contains { $0.name == "ask" })

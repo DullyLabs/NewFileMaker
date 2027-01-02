@@ -4,12 +4,26 @@ import AppKit
 let realHome = URL(filePath: String(cString: getpwuid(getuid()).pointee.pw_dir))
 let templatesFolder = realHome.appending(path: "Library/Application Support/NewFileMaker/Templates")
 
+// Where an item really is, with every symlink followed; nil if nothing is there.
+func realURL(_ item: URL) -> URL? {
+    guard let path = realpath(item.path, nil) else { return nil }
+    defer { free(path) }
+    return URL(filePath: String(cString: path))
+}
+
 func canBeTemplate(_ item: URL) -> Bool {
-    let path = item.resolvingSymlinksInPath().standardizedFileURL.path
-    let standard = ["", "Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Public", "Applications", "Library",
-                    "Library/Mobile Documents/com~apple~CloudDocs"].map { realHome.appending(path: $0).standardizedFileURL.path }
-    return !standard.contains(path) && (try? item.resourceValues(forKeys: [.isVolumeKey]))?.isVolume != true
-        && !templatesFolder.path.hasPrefix(path + "/") && path != templatesFolder.path
+    let item = realURL(item) ?? item
+    // By file number, as one folder can have several paths.
+    func number(_ url: URL) -> [UInt64]? {
+        var info = stat()
+        return stat(url.path, &info) == 0 ? [UInt64(UInt32(bitPattern: info.st_dev)), info.st_ino] : nil
+    }
+    var standard = ["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Public", "Applications",
+                    "Library/Mobile Documents/com~apple~CloudDocs"].map { realHome.appending(path: $0) }
+    var folder = templatesFolder
+    while folder.path != "/" { standard.append(folder); folder.deleteLastPathComponent() }
+    return !standard.contains { $0.path == item.path || number($0) != nil && number($0) == number(item) }
+        && (try? item.resourceValues(forKeys: [.isVolumeKey]))?.isVolume != true
 }
 
 // The item itself, never what a symlink points to.
@@ -40,10 +54,14 @@ func uniqueURL(in dir: URL, name: String = "Untitled", ext: String) -> URL {
     return url(n)
 }
 
+private let notATemplate = NSError(domain: "NewFileMaker", code: 1, userInfo: [NSLocalizedDescriptionKey: "Your home folder, Desktop and other standard folders can't be templates."])
+
 // Copies a template (the file a symlink points to) under its own name, dated now so it sorts as new.
 func copyTemplate(_ template: URL, to dir: URL) throws -> URL {
+    let source = realURL(template) ?? template
+    guard canBeTemplate(source) else { throw notATemplate }
     let url = uniqueURL(in: dir, name: template.deletingPathExtension().lastPathComponent, ext: template.pathExtension)
-    try FileManager.default.copyItem(at: template.resolvingSymlinksInPath(), to: url)
+    try FileManager.default.copyItem(at: source, to: url)
     allowDelete(url)
     try? FileManager.default.setAttributes([.creationDate: Date(), .modificationDate: Date()], ofItemAtPath: url.path)
     return url
@@ -51,9 +69,7 @@ func copyTemplate(_ template: URL, to dir: URL) throws -> URL {
 
 func addTemplates(_ items: [URL], to folder: URL = templatesFolder) throws {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    guard items.allSatisfy(canBeTemplate) else {
-        throw NSError(domain: "NewFileMaker", code: 1, userInfo: [NSLocalizedDescriptionKey: "Your home folder, Desktop and other standard folders can't be templates."])
-    }
+    guard items.allSatisfy(canBeTemplate) else { throw notATemplate }
     for item in items { _ = try copyTemplate(item, to: folder) }
 }
 

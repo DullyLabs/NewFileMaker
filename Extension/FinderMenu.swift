@@ -61,9 +61,9 @@ import FinderSync
     }
 
     @objc func pick(_ item: NSMenuItem) {
-        guard requests.indices.contains(item.tag), let token = Prefs.store.string(forKey: Request.tokenKey) else { return }
+        guard requests.indices.contains(item.tag) else { return }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false  // Finder keeps the keyboard, for ⌘V and the like
-        NSWorkspace.shared.open([requests[item.tag].url(token: token)], withApplicationAt: app, configuration: configuration)
+        NSWorkspace.shared.open([requests[item.tag].url], withApplicationAt: app, configuration: configuration)
     }
 }

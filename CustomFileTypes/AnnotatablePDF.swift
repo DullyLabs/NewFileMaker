@@ -14,6 +14,7 @@ enum AnnotatablePDF {
         let info = NSPrintInfo()
         info.paperSize = NSSize(width: 455, height: 652)  // an 11-inch iPad's screen, so a page fills it at actual size
         (info.topMargin, info.bottomMargin, info.leftMargin, info.rightMargin) = (50, 50, 36, 140)
+        try await printer.blockRemote()
         try await printer.save(html: html, to: printedPDF, info: info)
         // Named only now, and moved rather than written, so it can't replace a PDF made meanwhile.
         let out = uniqueURL(in: folder, name: name, ext: "pdf")
@@ -85,20 +86,29 @@ enum AnnotatablePDF {
 
     private static func inline(_ content: String, _ run: AttributedString.Runs.Run, at file: URL) -> String {
         let style = run.inlinePresentationIntent ?? []
-        if style.contains(.inlineHTML) || style.contains(.blockHTML) { return content }
+        if style.contains(.inlineHTML) || style.contains(.blockHTML) { return formatting(content) }
         if style.contains(.lineBreak) { return "<br>" }
         var html = escapeHTML(content)
-        if let image = run.imageURL { html = "<img src=\"\(source(of: image, at: file))\">" }
+        if let image = run.imageURL.flatMap({ source(of: $0, at: file) }) { html = "<img src=\"\(image)\">" }
         for (intent, tag) in [(InlinePresentationIntent.code, "code"), (.strikethrough, "s"), (.emphasized, "em"), (.stronglyEmphasized, "strong")] where style.contains(intent) {
             html = "<\(tag)>\(html)</\(tag)>"
         }
         return run.link.map { "<a href=\"\(attribute($0.absoluteString))\">\(html)</a>" } ?? html
     }
 
-    /// The web view can't read files, so local images go in the page itself.
-    private static func source(of image: URL, at file: URL) -> String {
-        guard let path = URL(string: image.relativeString, relativeTo: file), path.isFileURL, let data = try? Data(contentsOf: path) else { return attribute(image.absoluteString) }
-        return "data:\(UTType(filenameExtension: path.pathExtension)?.preferredMIMEType ?? "image/png");base64,\(data.base64EncodedString())"
+    /// HTML in the Markdown: plain formatting tags work, comments go, and the rest shows as written.
+    private static func formatting(_ html: String) -> String {
+        escapeHTML(html.replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "", options: .regularExpression))
+            .replacingOccurrences(of: "&lt;(/?(?:br|b|i|u|s|em|strong|del|ins|mark|small|sub|sup|kbd|p|div|center|details|summary)) */?&gt;", with: "<$1>", options: [.regularExpression, .caseInsensitive])
+    }
+
+    /// The web view can't read files, so images in the Markdown file's folder go in the page itself. nil for others, which show their description.
+    private static func source(of image: URL, at file: URL) -> String? {
+        if image.scheme?.lowercased() == "data" { return attribute(image.absoluteString) }
+        guard let url = URL(string: image.relativeString, relativeTo: file), url.isFileURL, let path = realURL(url),
+              let folder = realURL(file.deletingLastPathComponent()), path.path.hasPrefix(folder.path + "/"),
+              let type = UTType(filenameExtension: path.pathExtension), type.conforms(to: .image), let data = try? Data(contentsOf: path) else { return nil }
+        return "data:\(type.preferredMIMEType ?? "image/png");base64,\(data.base64EncodedString())"
     }
 
     private static func attribute(_ s: String) -> String { escapeHTML(s).replacingOccurrences(of: "\"", with: "&quot;") }

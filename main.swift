@@ -81,7 +81,6 @@ final class Picker: NSObject {
         }
         activated(NSWorkspace.shared.frontmostApplication)
         HeldKeys.pressedAgain = { [weak self] held in self?.showMenu(after: held) }
-        if Prefs.store.string(forKey: Request.tokenKey) == nil { Prefs.store.set(UUID().uuidString, forKey: Request.tokenKey) }
         // The shortcut only works while the app runs, so it opens at login unless switched off in Settings.
         let firstLaunch = !Prefs.store.bool(forKey: "launched")
         if firstLaunch {
@@ -96,9 +95,9 @@ final class Picker: NSObject {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let token = Prefs.store.string(forKey: Request.tokenKey) else { return }
+        guard FinderExtension.sent(NSAppleEventManager.shared().currentAppleEvent) else { return }
         for url in urls {
-            guard let request = Request(url, token: token) else { continue }
+            guard let request = Request(url) else { continue }
             DispatchQueue.main.async { self.handle(request) }
         }
     }
