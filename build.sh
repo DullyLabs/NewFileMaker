@@ -29,6 +29,12 @@ $(for place in DesktopFolder DocumentsFolder DownloadsFolder RemovableVolumes Ne
 <key>NSRequiredContext</key><dict><key>NSApplicationIdentifier</key><string>com.apple.finder</string></dict>
 <key>NSSendFileTypes</key><array><string>public.item</string></array>
 </dict><dict>
+<key>NSMenuItem</key><dict><key>default</key><string>Convert to iPad PDF</string></dict>
+<key>NSMessage</key><string>annotatablePDF</string>
+<key>NSPortName</key><string>NewFileMaker</string>
+<key>NSRequiredContext</key><dict><key>NSApplicationIdentifier</key><string>com.apple.finder</string></dict>
+<key>NSSendFileTypes</key><array><string>net.daringfireball.markdown</string></array>
+</dict><dict>
 <key>NSMenuItem</key><dict><key>default</key><string>New File Maker…</string></dict>
 <key>NSMessage</key><string>openMenu</string>
 <key>NSPortName</key><string>NewFileMaker</string>

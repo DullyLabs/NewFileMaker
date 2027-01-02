@@ -46,9 +46,9 @@ struct Entry {
     var key = "", modifiers: NSEvent.ModifierFlags = .command
 }
 
-func menuEntries(clicked: [URL], folder shown: URL?, templates folder: URL = templatesFolder, asksFinder: Bool = false, copiesPath: Bool = true) -> [Entry?] {
+func menuEntries(clicked: [URL], folder shown: URL?, templates folder: URL = templatesFolder, asksFinder: Bool = false, withServices: Bool = true) -> [Entry?] {
     var entries: [Entry?] = []
-    for action in fileActions where Prefs.isOn(action) && (copiesPath || !action.isService) {
+    for action in fileActions where Prefs.isOn(action) && (withServices || !action.isService) {
         let items = clicked.filter(action.takes)
         if asksFinder || !items.isEmpty { entries.append(Entry(title: action.title, icon: symbol(action.symbol), request: Request(action.message, items, asksFinder: asksFinder), key: action.key)) }
     }

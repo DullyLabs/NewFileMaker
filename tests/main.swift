@@ -98,7 +98,7 @@ check(Set(stuckPDFs.map(\.lastPathComponent)) == ["Stuck.pdf", "Stuck 2.pdf"], "
 let wide = PDFDocument(url: stuckPDFs[0])!.page(at: 0)!, wideInk = wide.selection(for: wide.bounds(for: .mediaBox))!.bounds(for: wide)
 check(wideInk.maxX <= 317, "a long link in a table stays out of the margin (\(wideInk))")
 let annotate = fileActions.first { $0.message == "annotatablePDF" }!
-check(annotate.takes(note) && !annotate.takes(out.appending(path: "a.txt")) && fileActions[0].takes(out), "only Markdown files can be made into a PDF for iPad")
+check(annotate.takes(note) && !annotate.takes(out.appending(path: "a.txt")) && fileActions[0].takes(out), "only Markdown files convert to an iPad PDF")
 
 let suite = UUID().uuidString
 Prefs.store = UserDefaults(suiteName: suite)!
@@ -131,13 +131,15 @@ func titles(_ clicked: [URL], _ shown: URL?) -> [String] { menuEntries(clicked: 
 let types = Prefs.order.filter(Prefs.isOn).map(\.title), copies = ["invoice 9.txt", "invoice 10.txt", "Makefile", "Skeleton", "starter.sh"]
 let made = ["New in “out”"] + copies + ["-"] + types
 check(titles([], out) == made, "a folder's background says where, then lists templates, then types")
-check(titles([note], out) == ["Copy Full Path", "Make PDF for iPad", "-"] + made, "Markdown files add the PDF")
-check(titles([script], out).first == "Copy Full Path" && !titles([script], out).contains("Make PDF for iPad"), "other files don't")
+func rightClick(_ clicked: [URL]) -> [String] { menuEntries(clicked: clicked, folder: out, templates: src, withServices: false).map { $0?.title ?? "-" } }
+check(rightClick([note]) == made, "right-click lists only new files: Convert and Copy Full Path are items of their own")
+let services = try String(contentsOf: URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "build.sh"), encoding: .utf8)
+check(fileActions.filter(\.isService).allSatisfy { services.contains("<string>\($0.title)</string></dict>\n<key>NSMessage</key><string>\($0.message)</string>") }, "each of those has its Service in build.sh")
+check(titles([note], out) == ["Copy Full Path", "Convert to iPad PDF", "-"] + made, "⌃Space and the toolbar button also convert Markdown files")
+check(titles([script], out).first == "Copy Full Path" && !titles([script], out).contains("Convert to iPad PDF"), "and no others")
 let mixed = menuEntries(clicked: [script, note], folder: out, templates: src).compactMap { $0 }
-check(mixed.first { $0.title == "Make PDF for iPad" }?.request?.items == [note] && mixed.first { $0.title == "Copy Full Path" }?.request?.items.count == 2, "several files: each action gets the ones it takes")
+check(mixed.first { $0.title == "Convert to iPad PDF" }?.request?.items == [note] && mixed.first { $0.title == "Copy Full Path" }?.request?.items.count == 2, "several files: each action gets the ones it takes")
 check(mixed.first { $0.title == "Text File" }?.request?.items.map(\.path) == [out.path], "a new file goes beside the right-clicked one")
-for action in [fileActions[0], annotate] { Prefs.store.set(false, forKey: Prefs.key(action)) }
-check(titles([note], out).first == "Copy Full Path" && !titles([note], out).contains("Make PDF for iPad"), "an action switched off leaves the menu; Copy Full Path has no switch")
 
 let listed = menuEntries(clicked: [], folder: out, templates: src).compactMap { $0 }
 check(listed.first { $0.title == "Text File" }?.key == "1" && listed.first { $0.title == "Text File" }?.modifiers == .command, "⌘1 is the first type, whatever the templates")
@@ -160,7 +162,7 @@ for request in [Request("new.txt", asksFinder: true), Request("copyPath", asksFi
 check(accepted(Request("new.txt", asksFinder: true), "guess") == nil && accepted(Request("delete", asksFinder: true)) == nil && accepted(Request("new.txt", folderItem, asksFinder: true)) == nil, "asking Finder needs the token, a known command and no path")
 let asking = menuEntries(clicked: [], folder: nil, templates: src, asksFinder: true).compactMap { $0 }
 check(asking.contains { $0.title == "Copy Full Path" } && asking.allSatisfy { $0.request?.asksFinder != false }, "the toolbar button lists everything in iCloud")
-check(!menuEntries(clicked: noteItem, folder: nil, templates: src, copiesPath: false).contains { $0?.title == "Copy Full Path" }, "Copy Full Path isn't in the menu beside its own item")
+check(!menuEntries(clicked: noteItem, folder: nil, templates: src, withServices: false).contains { $0?.title == "Copy Full Path" }, "Copy Full Path isn't in the menu beside its own item")
 check(accepted(Request("template", folderItem, template: "../out")) == nil, "only files in the templates folder are copied")
 
 // The toolbar button.

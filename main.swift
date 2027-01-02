@@ -68,6 +68,13 @@ final class Picker: NSObject {
         if !items.isEmpty { copyPaths(items) }
     }
 
+    // Convert's own right-click item, on Markdown files in every folder.
+    @objc func annotatablePDF(_ pboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        let items = files(pboard)
+        // After replying, so Finder isn't left waiting on the PDFs.
+        DispatchQueue.main.async { self.handle(Request("annotatablePDF", items)) }
+    }
+
     private func files(_ pboard: NSPasteboard) -> [URL] {
         (pboard.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []).map { $0.standardizedFileURL }
     }
@@ -131,8 +138,8 @@ final class Picker: NSObject {
         var request = request
         request.asksFinder = false
         if let action = fileActions.first(where: { $0.message == request.command }) {
-            request.items = selection.filter(action.takes)
-            if action.isService, selection.isEmpty { request.items = frontWindowFolder().map { [$0] } ?? [] }
+            let chosen = action.isService && selection.isEmpty ? frontWindowFolder().map { [$0] } ?? [] : selection
+            request.items = chosen.filter(action.takes)
             if request.items.isEmpty { return show("Nothing to use “\(action.title)” on", "Select a file in Finder first.") }
         } else {
             guard let dir = selection.first.map(folder(for:)) ?? frontWindowFolder() else { return showMenu() }
@@ -179,7 +186,7 @@ final class Picker: NSObject {
         // As from right-click: inside a selected folder, else beside the selected file, else the front window's.
         // nil with Finder access off: the menu still opens, for everything that needs no folder.
         let dir = selection.first.map(folder(for:)) ?? finderDirectory()
-        let picker = Picker(), menu = makeMenu(picker, selection: selection, in: dir, copiesPath: clicked == nil)
+        let picker = Picker(), menu = makeMenu(picker, selection: selection, in: dir, withServices: clicked == nil)
         let settingsWasKey = builtSettings?.window?.isKeyWindow == true
         NSApp.activate(ignoringOtherApps: true)
         // An open menu holds the shortcut back until it closes, then would open again; a hidden item closes it instead.
@@ -206,8 +213,8 @@ final class Picker: NSObject {
         if let request = picker.request { handle(request, typed: typed) }
     }
 
-    private func makeMenu(_ picker: Picker, selection: [URL], in dir: URL?, copiesPath: Bool) -> NSMenu {
-        var entries = menuEntries(clicked: selection, folder: dir, copiesPath: copiesPath)
+    private func makeMenu(_ picker: Picker, selection: [URL], in dir: URL?, withServices: Bool) -> NSMenu {
+        var entries = menuEntries(clicked: selection, folder: dir, withServices: withServices)
         if dir == nil {
             entries = [Entry(title: "Finder access is off", icon: nil, request: nil),
                        Entry(title: "Allow Finder Access…", icon: symbol("lock.open"), request: Request("allowFinder"))]

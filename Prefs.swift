@@ -47,7 +47,7 @@ enum Prefs {
     static func key(_ type: FileType) -> String { "type.\(type.id)" }
     static func key(_ action: FileAction) -> String { "action.\(action.id)" }
     static func isOn(_ type: FileType) -> Bool { store.object(forKey: key(type)) as? Bool ?? type.onByDefault }
-    static func isOn(_ action: FileAction) -> Bool { action.isService || store.object(forKey: key(action)) as? Bool ?? action.onByDefault }
+    static func isOn(_ action: FileAction) -> Bool { action.isService || store.bool(forKey: key(action)) }
 
     // Menu order, so any type can be ⌘1. Types added since it was saved go last.
     static var order: [FileType] {

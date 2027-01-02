@@ -384,7 +384,7 @@ private struct ActionsPane: View {
                     .row(action.id, focus)
                 }
             } footer: {
-                Text("Finder hides this menu in iCloud Drive and other cloud folders. There, right-click a file and choose New File Maker…, use the toolbar button, or press \(model.shortcut.label). Copy Full Path is an item of its own, everywhere.").foregroundStyle(.secondary)
+                Text("Finder hides this menu in iCloud Drive and other cloud folders. There, right-click a file and choose New File Maker…, use the toolbar button, or press \(model.shortcut.label). Copy Full Path and, on Markdown files, Convert to iPad PDF are items of their own, everywhere.").foregroundStyle(.secondary)
             }
         }
     }

@@ -5,10 +5,9 @@ import UniformTypeIdentifiers
 struct FileAction: Identifiable {
     let title: String, summary: String, symbol: String, message: String
     let key: String  // ⌘ shortcut in New File Maker's menu
-    var onByDefault = false
     var accepts = "public.item"  // the type of file it works on
     var id: String { message }
-    var isService: Bool { message == "copyPath" }  // has its own right-click item (NSServices in build.sh), so no switch
+    var isService = false  // has its own right-click item (NSServices in build.sh), so no switch
 
     func takes(_ file: URL) -> Bool {
         if message == "addToTemplates" && !canBeTemplate(file) { return false }
@@ -18,10 +17,10 @@ struct FileAction: Identifiable {
 }
 
 let fileActions: [FileAction] = [
-    FileAction(title: "Copy Full Path", summary: "One path per line", symbol: "link", message: "copyPath", key: "c"),
+    FileAction(title: "Copy Full Path", summary: "One path per line", symbol: "link", message: "copyPath", key: "c", isService: true),
     FileAction(title: "Copy Name", summary: "One name per line", symbol: "textformat", message: "copyName", key: "n"),
     FileAction(title: "Add to Templates", summary: "Copies it into your templates", symbol: "square.on.square", message: "addToTemplates", key: "t"),
-    FileAction(title: "Make PDF for iPad", summary: "Markdown files. Leaves room to write by hand", symbol: "applepencil.and.scribble", message: "annotatablePDF", key: "p", onByDefault: true, accepts: "net.daringfireball.markdown"),
+    FileAction(title: "Convert to iPad PDF", summary: "Markdown files. Leaves room to write by hand", symbol: "applepencil.and.scribble", message: "annotatablePDF", key: "p", accepts: "net.daringfireball.markdown", isService: true),
 ]
 
 func copyText(_ lines: [String]) {

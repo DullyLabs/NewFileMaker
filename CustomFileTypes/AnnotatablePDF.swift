@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// "Make PDF for iPad": a PDF of a Markdown file with a wide right margin and loose lines, for writing on with Apple Pencil.
+/// "Convert to iPad PDF": a PDF of a Markdown file with a wide right margin and loose lines, for writing on with Apple Pencil.
 enum AnnotatablePDF {
     /// Saves "<name>.pdf" beside the Markdown file and returns where it went.
     @MainActor static func save(_ markdown: URL, with printer: WebPDF) async throws -> URL {

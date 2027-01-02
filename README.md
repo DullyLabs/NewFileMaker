@@ -10,7 +10,7 @@ The right-click menu works on a file, a folder, several files, and the empty spa
 
 External drives work like any folder; Finder shows the app's icon beside them in its sidebar. Finder hides the right-click menu in iCloud Drive and other cloud folders. There, right-click a file or folder and choose New File Maker… near the bottom, use the toolbar button, or press ⌃Space. Other folders show that item too, under the usual menu.
 
-Copy Full Path is its own right-click item on files and folders everywhere, iCloud Drive included. Copy Full Path and New File Maker… are macOS Services: hide them in System Settings > Keyboard > Keyboard Shortcuts > Services.
+Copy Full Path is its own right-click item on files and folders everywhere, iCloud Drive included, and so is Convert to iPad PDF on Markdown files. Both, and New File Maker…, are macOS Services: hide them in System Settings > Keyboard > Keyboard Shortcuts > Services.
 
 ## Shortcuts
 
@@ -21,22 +21,22 @@ Copy Full Path is its own right-click item on files and folders everywhere, iClo
 | Menu | ⌘1 to ⌘9, ⌘0 | Makes the first ten file types, in the order set in Settings. Arrow keys and Return reach the rest |
 | Menu | ⌥⌘1 to ⌥⌘9, ⌥⌘0 | Makes a copy of one of your first ten templates, listed above the types by name |
 | Menu | ⌘C, ⌘N, ⌘T | Copies the selected files' full paths or names, or adds them to your templates |
-| Menu | ⌘P | Makes a PDF for iPad of each selected Markdown file, next to it |
+| Menu | ⌘P | Converts to an iPad PDF each selected Markdown file, next to it |
 | Menu | ⌘S | Saves the emails selected in Mail as PDFs, while Mail is open |
 | Menu | ⌘O, ⌘, | Opens the templates folder, or Settings |
 | Settings | ⌘1 to ⌘4 | Switches tabs |
 | Settings | ↑ ↓, Space, Esc | Moves between rows, changes one, closes the window |
 | Settings | ⌘Q | Quits |
 
-## PDFs for iPad
+## iPad PDFs
 
-Right-click a Markdown file and choose New File Maker > Make PDF for iPad (or select it, press ⌃Space, then ⌘P) to get a PDF with a wide right margin and loose lines, for writing on with Apple Pencil. Pages are the size of an 11-inch iPad screen. Doing it again makes `Notes 2.pdf`, so handwriting is never overwritten. The code is in `CustomFileTypes/AnnotatablePDF.swift`.
+Right-click a Markdown file and choose Convert to iPad PDF (or select it, press ⌃Space, then ⌘P) to get a PDF with a wide right margin and loose lines, for writing on with Apple Pencil. Pages are the size of an 11-inch iPad screen. `Notes.md` becomes `Notes.pdf`, next to it. Doing it again makes `Notes 2.pdf`, so handwriting is never overwritten. The code is in `CustomFileTypes/AnnotatablePDF.swift`.
 
 ## Settings
 
 - General: switch on what the app needs, add or remove the Finder toolbar button (this restarts Finder, unless it is busy copying), change ⌃Space, stop naming files right away, stop opening at login, uninstall, or quit.
 - File Types: switch types on or off, and put them in the order you want ⌘1, ⌘2 and so on. CSS, JavaScript, TypeScript, SQL, XML and YAML start switched off.
-- Right-Click Menu: choose which of Copy Name, Add to Templates and Make PDF for iPad appear.
+- Right-Click Menu: choose whether Copy Name and Add to Templates appear.
 - Templates: add your own files, and the menu makes copies of them. A removed one goes to the Trash; ⌘Z brings it back, numbered if the name has been taken since. `Invoice.numbers` gives `Invoice.numbers`, then `Invoice 2.numbers`. They are kept in `~/Library/Application Support/NewFileMaker/Templates`.
 
 ## Install

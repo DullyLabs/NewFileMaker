@@ -31,8 +31,8 @@ import FinderSync
         let shown = finder.targetedURL().flatMap { $0.path.isEmpty ? nil : $0 }
         // Recents, searches and cloud folders give no folder here; the app asks Finder for it once an item is picked.
         let asksFinder = kind == .toolbarItemMenu && clicked.isEmpty && shown == nil
-        // Beside files, Copy Full Path is an item of its own.
-        var entries = menuEntries(clicked: clicked, folder: shown, asksFinder: asksFinder, copiesPath: kind != .contextualMenuForItems)
+        // Beside files, the Services are items of their own.
+        var entries = menuEntries(clicked: clicked, folder: shown, asksFinder: asksFinder, withServices: kind != .contextualMenuForItems)
         requests = []
         let menu = NSMenu()
         menu.autoenablesItems = false
