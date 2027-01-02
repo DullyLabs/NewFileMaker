@@ -40,24 +40,29 @@ import FinderSync
             if !entries.isEmpty { entries.append(nil) }
             entries.append(Entry(title: "Settings…", icon: symbol("gearshape"), request: Request("settings")))
         }
-        for entry in entries {
-            guard let entry else { menu.addItem(.separator()); continue }
-            let item = NSMenuItem(title: entry.title, action: #selector(pick(_:)), keyEquivalent: "")
-            item.image = entry.icon
-            if let request = entry.request {
-                item.tag = requests.count
-                requests.append(request)
-            } else {
-                (item.action, item.isEnabled) = (nil, false)
-            }
-            menu.addItem(item)
-        }
-        if kind == .toolbarItemMenu || entries.isEmpty { return menu }
-        let parent = NSMenu(), item = NSMenuItem(title: "New File Maker", action: nil, keyEquivalent: "")
+        for entry in entries { menu.addItem(entry.map(menuItem) ?? .separator()) }
+        if kind == .toolbarItemMenu { return menu }
+        let parent = NSMenu()
+        // Also on top here, as Finder can tuck its Service into a submenu.
+        if kind == .contextualMenuForItems, let convert = entry(for: convertAction, clicked: clicked) { parent.addItem(menuItem(convert)) }
+        if entries.isEmpty { return parent }
+        let item = NSMenuItem(title: "New File Maker", action: nil, keyEquivalent: "")
         item.image = fileIcon(app)
         item.submenu = menu
         parent.addItem(item)
         return parent
+    }
+
+    private func menuItem(_ entry: Entry) -> NSMenuItem {
+        let item = NSMenuItem(title: entry.title, action: #selector(pick(_:)), keyEquivalent: "")
+        item.image = entry.icon
+        if let request = entry.request {
+            item.tag = requests.count
+            requests.append(request)
+        } else {
+            (item.action, item.isEnabled) = (nil, false)
+        }
+        return item
     }
 
     @objc func pick(_ item: NSMenuItem) {

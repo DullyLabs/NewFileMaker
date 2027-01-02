@@ -10,7 +10,7 @@ The right-click menu works on a file, a folder, several files, and the empty spa
 
 External drives work like any folder; Finder shows the app's icon beside them in its sidebar. Finder hides the right-click menu in iCloud Drive and other cloud folders. There, right-click a file or folder and choose New File Maker… near the bottom, use the toolbar button, or press ⌃Space. Other folders show that item too, under the usual menu.
 
-Copy Full Path is its own right-click item on files and folders everywhere, iCloud Drive included, and so is Convert to iPad PDF on Markdown files. Both, and New File Maker…, are macOS Services: hide them in System Settings > Keyboard > Keyboard Shortcuts > Services.
+Copy Full Path is its own right-click item on files and folders everywhere, iCloud Drive included, and so is Convert to iPad PDF on Markdown files (in ordinary folders it is also right above New File Maker). Both, and New File Maker…, are macOS Services: hide them in System Settings > Keyboard > Keyboard Shortcuts > Services.
 
 ## Shortcuts
 
@@ -21,7 +21,7 @@ Copy Full Path is its own right-click item on files and folders everywhere, iClo
 | Menu | ⌘1 to ⌘9, ⌘0 | Makes the first ten file types, in the order set in Settings. Arrow keys and Return reach the rest |
 | Menu | ⌥⌘1 to ⌥⌘9, ⌥⌘0 | Makes a copy of one of your first ten templates, listed above the types by name |
 | Menu | ⌘C, ⌘N, ⌘T | Copies the selected files' full paths or names, or adds them to your templates |
-| Menu | ⌘P | Converts to an iPad PDF each selected Markdown file, next to it |
+| Menu | ⌘P | Converts each selected Markdown file to an iPad PDF, next to it |
 | Menu | ⌘S | Saves the emails selected in Mail as PDFs, while Mail is open |
 | Menu | ⌘O, ⌘, | Opens the templates folder, or Settings |
 | Settings | ⌘1 to ⌘4 | Switches tabs |

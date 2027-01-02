@@ -16,11 +16,13 @@ struct FileAction: Identifiable {
     }
 }
 
+let convertAction = FileAction(title: "Convert to iPad PDF", summary: "Markdown files. Leaves room to write by hand", symbol: "applepencil.and.scribble", message: "annotatablePDF", key: "p", accepts: "net.daringfireball.markdown", isService: true)
+
 let fileActions: [FileAction] = [
     FileAction(title: "Copy Full Path", summary: "One path per line", symbol: "link", message: "copyPath", key: "c", isService: true),
     FileAction(title: "Copy Name", summary: "One name per line", symbol: "textformat", message: "copyName", key: "n"),
     FileAction(title: "Add to Templates", summary: "Copies it into your templates", symbol: "square.on.square", message: "addToTemplates", key: "t"),
-    FileAction(title: "Convert to iPad PDF", summary: "Markdown files. Leaves room to write by hand", symbol: "applepencil.and.scribble", message: "annotatablePDF", key: "p", accepts: "net.daringfireball.markdown", isService: true),
+    convertAction,
 ]
 
 func copyText(_ lines: [String]) {

@@ -97,8 +97,7 @@ while stuckPDFs.count < 2 && saveError == nil && .now < limit { RunLoop.main.run
 check(Set(stuckPDFs.map(\.lastPathComponent)) == ["Stuck.pdf", "Stuck 2.pdf"], "PDFs made at once get their own names, even when an image never loads")
 let wide = PDFDocument(url: stuckPDFs[0])!.page(at: 0)!, wideInk = wide.selection(for: wide.bounds(for: .mediaBox))!.bounds(for: wide)
 check(wideInk.maxX <= 317, "a long link in a table stays out of the margin (\(wideInk))")
-let annotate = fileActions.first { $0.message == "annotatablePDF" }!
-check(annotate.takes(note) && !annotate.takes(out.appending(path: "a.txt")) && fileActions[0].takes(out), "only Markdown files convert to an iPad PDF")
+check(convertAction.takes(note) && !convertAction.takes(out.appending(path: "a.txt")) && fileActions[0].takes(out), "only Markdown files convert to an iPad PDF")
 
 let suite = UUID().uuidString
 Prefs.store = UserDefaults(suiteName: suite)!
@@ -133,6 +132,7 @@ let made = ["New in “out”"] + copies + ["-"] + types
 check(titles([], out) == made, "a folder's background says where, then lists templates, then types")
 func rightClick(_ clicked: [URL]) -> [String] { menuEntries(clicked: clicked, folder: out, templates: src, withServices: false).map { $0?.title ?? "-" } }
 check(rightClick([note]) == made, "right-click lists only new files: Convert and Copy Full Path are items of their own")
+check(entry(for: convertAction, clicked: [note, script])?.request == Request("annotatablePDF", [note]) && entry(for: convertAction, clicked: [script]) == nil, "Convert shows on right-click for Markdown files only")
 let services = try String(contentsOf: URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "build.sh"), encoding: .utf8)
 check(fileActions.filter(\.isService).allSatisfy { services.contains("<string>\($0.title)</string></dict>\n<key>NSMessage</key><string>\($0.message)</string>") }, "each of those has its Service in build.sh")
 check(titles([note], out) == ["Copy Full Path", "Convert to iPad PDF", "-"] + made, "⌃Space and the toolbar button also convert Markdown files")
